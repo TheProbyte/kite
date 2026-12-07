@@ -113,6 +113,11 @@ class Prefs(ctx: Context) {
             ?.takeIf { it.size >= 4 }?.toIntArray()
         set(v) = sp.edit().putString("wallPhoto", v?.joinToString(",") { Integer.toHexString(it) }).apply()
 
+    /** Settings › Look › Card style: frosted, sharp or tinted by the site ([CardArt.style]). */
+    var cardStyle: Int
+        get() = int("cardStyle", 0)
+        set(v) = put("cardStyle", v)
+
     /** Things scroll under a frosted dock (on), or a plain one (off, a little lighter to draw). */
     var frostedDock: Boolean
         get() = bool("frostedDock", true)

@@ -25,6 +25,7 @@ class KiteApp : Application() {
         Retro.pureBlack(prefsInstance.pureBlack)
         if (prefsInstance.wallColors) Retro.applyRing(WallPalette.read(this))
         Page.frosted = prefsInstance.frostedDock
+        CardArt.style = prefsInstance.cardStyle.coerceIn(0, 2)
         CrashLog.install(this)
     }
 

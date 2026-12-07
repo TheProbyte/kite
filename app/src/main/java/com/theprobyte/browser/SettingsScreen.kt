@@ -50,6 +50,7 @@ object SettingsIndex {
         Entry(SettingsPage.LOOK, "wall", "Colours", "colour color wallpaper theme palette photo accent bloom"),
         Entry(SettingsPage.LOOK, "font", "Title font", "font typeface serif retro grotesk mono thin titles"),
         Entry(SettingsPage.LOOK, "tabsize", "Tab cards", "tabs size bigger larger cards carousel big small"),
+        Entry(SettingsPage.LOOK, "cardstyle", "Card style", "tabs cards frosted sharp tinted colour color edge glass"),
         Entry(SettingsPage.LOOK, "black", "Pure black", "black dark amoled oled background"),
         Entry(SettingsPage.LOOK, "frost", "Frosted dock", "frosted glass blur dock bottom bar"),
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz"),
@@ -394,6 +395,10 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
             host.recreateToSettings(SettingsPage.LOOK)
         })))
         list.addView(note("For titles and headings, as in Bloom. What you write stays in Outfit."), Ui.lp())
+        group(keep("cardstyle", padded(Ui.pillsRow(context, "Card style", listOf("Frosted", "Sharp", "Tinted"), prefs.cardStyle.coerceIn(0, 2)) { i ->
+            prefs.cardStyle = i; CardArt.style = i
+        })))
+        list.addView(note("How a tab's card is edged: frosted glass, a plain line, or the site's own colour."), Ui.lp())
         group(keep("tabsize", padded(Ui.pillsRow(context, "Tab cards", listOf("Small", "Big", "Biggest"), prefs.tabSize.coerceIn(0, 2)) { i -> prefs.tabSize = i })))
         list.addView(note("How big the tabs are when you swipe up for them. Bigger, the ones beside the middle one run off the screen's edges."), Ui.lp())
         group(

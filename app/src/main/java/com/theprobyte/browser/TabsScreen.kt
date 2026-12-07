@@ -794,6 +794,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 edge.color = Retro.withAlpha(Retro.INK, 0.12f + 0.06f * g)
             } else edge.color = Retro.withAlpha(Retro.INK, 0.12f * (1f - kk))
             c.drawRoundRect(now, radius, radius, edge)
+            val styled = if (zoom) 1f - step(0f, 0.4f, kk) else step(0.5f, 1f, kk)
+            if (styled > 0.01f) {
+                val save = c.saveLayerAlpha(now.left - 3 * d, now.top - 3 * d, now.right + 3 * d, now.bottom + 3 * d, (255 * styled).toInt())
+                art.rim(c, t, now, radius)
+                c.restoreToCount(save)
+            }
             if (t === Tabs.now) {
                 val lit = if (zoom) 1f - step(0f, 0.4f, kk) else step(0.6f, 1f, kk)
                 if (lit > 0f) { ring.alpha = (255 * lit).toInt(); c.drawRoundRect(now, radius, radius, ring) }
@@ -1134,7 +1140,7 @@ class TabRide(ctx: Context) : View(ctx) {
         val save = c.saveLayerAlpha(r.left - 4 * d, r.top - 4 * d, r.right + 4 * d, r.bottom + 4 * d, (255 * alpha).toInt())
         if (t == null) { pile(c, radius); c.restoreToCount(save); return }
         art.draw(c, t, r, radius, 0f)
-        c.drawRoundRect(r, radius, radius, edge)
+        art.rim(c, t, r, radius)
         if (t === Tabs.now) c.drawRoundRect(r, radius, radius, ring)
         if (t.isPrivate) {
             ink.color = Retro.TEAL
@@ -1608,7 +1614,66 @@ class CardArt(private val d: Float) {
         c.restore()
     }
 
-    private companion object {
-        val WIDTHS = floatArrayOf(1f, 0.93f, 0.97f, 0.58f)
+    // The card's own edge, as Settings › Look › Card style has it.
+    private val rimP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, intArrayOf(Retro.withAlpha(android.graphics.Color.WHITE, 0.13f),
+            Retro.withAlpha(android.graphics.Color.WHITE, 0.03f), 0), floatArrayOf(0f, 0.4f, 1f), android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.3f * d
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, Retro.withAlpha(android.graphics.Color.WHITE, 0.42f), 0,
+            android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val mm = android.graphics.Matrix()
+
+    /** Its colour, for a tinted card: the page's own (its theme-color) when it has a colour to it, else its site's. */
+    fun toneOf(t: Tab): Int {
+        val c = t.tint
+        if (c != 0) {
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(c, hsv)
+            if (hsv[1] > 0.25f && hsv[2] > 0.3f) return c or (0xff shl 24)
+        }
+        return Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+    }
+
+    /** A card's edge: frosted glass (a sheen over the top, light caught along its edge), a plain line, or its site's colour. */
+    fun rim(c: Canvas, t: Tab, r: RectF, radius: Float) {
+        when (style) {
+            SHARP -> {
+                rimP.color = Retro.withAlpha(Retro.INK, 0.12f); rimP.strokeWidth = d
+                c.drawRoundRect(r, radius, radius, rimP)
+            }
+            TINTED -> {
+                val tone = toneOf(t)
+                rimP.color = Retro.withAlpha(tone, 0.28f); rimP.strokeWidth = 4 * d
+                c.drawRoundRect(r, radius, radius, rimP)
+                rimP.color = Retro.withAlpha(tone, 0.95f); rimP.strokeWidth = 2 * d
+                bar.set(r); bar.inset(d, d)
+                c.drawRoundRect(bar, radius - d, radius - d, rimP)
+            }
+            else -> {
+                mm.setScale(1f, r.height() * 0.42f); mm.postTranslate(0f, r.top)
+                sheen.shader.setLocalMatrix(mm)
+                c.drawRoundRect(r, radius, radius, sheen)
+                rimP.color = Retro.withAlpha(Retro.INK, 0.08f); rimP.strokeWidth = d
+                c.drawRoundRect(r, radius, radius, rimP)
+                mm.setScale(1f, r.height() * 0.5f); mm.postTranslate(0f, r.top)
+                glint.shader.setLocalMatrix(mm)
+                bar.set(r); bar.inset(0.65f * d, 0.65f * d)
+                c.drawRoundRect(bar, radius, radius, glint)
+            }
+        }
+    }
+
+    companion object {
+        private val WIDTHS = floatArrayOf(1f, 0.93f, 0.97f, 0.58f)
+        const val FROSTED = 0
+        const val SHARP = 1
+        const val TINTED = 2
+        /** Settings › Look › Card style. */
+        var style = FROSTED
     }
 }

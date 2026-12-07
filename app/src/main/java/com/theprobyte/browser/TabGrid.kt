@@ -259,7 +259,7 @@ class TabGrid(ctx: Context) : View(ctx) {
             c.drawText("last week", r.centerX(), r.centerY() + 34 * d, small)
         } else {
             art.draw(c, t, r, radius, 0f)
-            c.drawRoundRect(r, radius, radius, edge)
+            art.rim(c, t, r, radius)
             if (t === Tabs.now) c.drawRoundRect(r, radius, radius, ring)
             if (t.isPrivate) {
                 ink.color = Retro.TEAL
