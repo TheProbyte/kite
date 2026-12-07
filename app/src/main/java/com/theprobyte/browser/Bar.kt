@@ -440,7 +440,7 @@ class ReadLine(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
-        if (!Probe.fade) return
+        if (!Probe.fade || lit <= 0.01f) return
         val h = height.toFloat()
         val foot = h - inset
         // The fade: clear at the top, deepening to the house background by the words, solid over the navigation bar.

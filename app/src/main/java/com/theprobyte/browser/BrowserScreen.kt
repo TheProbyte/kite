@@ -317,7 +317,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // Handed to the tabs page, the dock is drawn by it (shrinking into the middle card), so here it's gone at once.
         val here = if (handed) 0f else (1f - liftK * 4f).coerceIn(0f, 1f)
         dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f) * here
-        line.lit = 0.25f + 0.75f * k.coerceIn(0f, 1f)
+        // The line comes in from nothing as the dock melts: under a dock that's up, nothing of it is drawn.
+        line.lit = k.coerceIn(0f, 1f)
         line.alpha = here
     }
 
