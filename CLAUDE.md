@@ -1,7 +1,7 @@
 # Kite: house rules
 
 Kite is a personal web browser (Edge's replacement) for one person on one Android phone (Pixel, Android 13+),
-sideloaded. It lives in TheProbyte/browser. It is Bloom's (TheProbyte/kade-launcher), Vault's (TheProbyte/vault),
+sideloaded. It lives in TheProbyte/kite. It is Bloom's (TheProbyte/kade-launcher), Vault's (TheProbyte/vault),
 Notes' (TheProbyte/notes), Crate's (TheProbyte/files) and Chime's (TheProbyte/clock) sibling: same look, same code
 habits. Read this before changing anything.
 

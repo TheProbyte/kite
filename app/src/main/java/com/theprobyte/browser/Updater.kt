@@ -23,8 +23,8 @@ import java.net.URL
  * Besides the pages you open, this is the only thing Kite uses the internet for.
  */
 object Updater {
-    private const val LATEST = "https://api.github.com/repos/TheProbyte/browser/releases/latest"
-    const val PAGE = "https://github.com/TheProbyte/browser/releases"
+    private const val LATEST = "https://api.github.com/repos/TheProbyte/kite/releases/latest"
+    const val PAGE = "https://github.com/TheProbyte/kite/releases"
     private const val EVERY_MS = 6L * 3600 * 1000
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
