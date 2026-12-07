@@ -3,8 +3,14 @@ package com.theprobyte.browser
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.MotionEvent
@@ -15,7 +21,7 @@ import kotlin.math.max
 
 /**
  * The address pill in the dock: a lock for a secure page, the site (or what was searched), and reload (stop
- * while loading) at its end. The page's loading runs along its foot as a thin mustard line. Tap to type an
+ * while loading) at its end. While the page loads, light fills its glass ([LoadGlow]). Tap to type an
  * address; slide it left or right for the next or previous tab; hold for the page's link.
  */
 class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onReload: () -> Unit,
@@ -25,7 +31,7 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     override val touch get() = lens.touch
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 15f * d; color = Retro.INK }
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeWidth = 2.5f * d; color = Retro.MUSTARD }
+    private val glow = LoadGlow(d)
     private val r = RectF()
 
     private var text = ""
@@ -80,6 +86,13 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
         val moving = shown.step(dt, clock.nowMs) or fade.step(dt, clock.nowMs) or back.step(dt, clock.nowMs)
         val off = slide + back.value
         val h = height.toFloat()
+        // Loading: light filling the glass as far as the page has come, a sheen gliding over it (under the words).
+        val f = fade.value.coerceIn(0f, 1f)
+        if (f > 0.01f) {
+            r.set(0f, 0f, width.toFloat(), h)
+            r.inset(d / 2f, d / 2f)
+            glow.draw(c, r, r.height() / 2f, shown.value.coerceIn(0f, 1f), f, clock.nowMs)
+        }
         val endW = 44 * d
         // The words slide with a finger going to the next tab, fading as they go.
         c.save()
@@ -98,15 +111,8 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
         ink.color = Retro.withAlpha(Retro.INK, 0.7f)
         ink.strokeWidth = 0f
         Glyphs.draw(c, if (loading) Glyphs.G.CLOSE else Glyphs.G.RELOAD, width - endW / 2 - 4 * d, h / 2, if (loading) 15 * d else 17 * d, ink)
-        // The loading line along the foot of the pill.
-        val f = fade.value.coerceIn(0f, 1f)
-        if (f > 0.01f) {
-            val l = 22 * d
-            val right = width - 22 * d
-            line.alpha = (255 * f).toInt()
-            c.drawLine(l, h - 5 * d, l + (right - l) * shown.value.coerceIn(0f, 1f), h - 5 * d, line)
-        }
-        if (moving) postInvalidateOnAnimation() else clock.rest()
+        // The sheen keeps gliding while it loads (and while the light fades out after).
+        if (moving || (f > 0.01f && Motion.on)) postInvalidateOnAnimation() else clock.rest()
     }
 
     // ---- Touch: tap, slide for tabs, hold ----
@@ -165,6 +171,71 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
             }
         }
         return true
+    }
+}
+
+/**
+ * A page loading, as light in glass: a soft mustard wash filling the glass as far as the page has come, its front
+ * glowing and breathing, and a band of light gliding across now and then, as a sheen moves over a tilted pane.
+ * Gradients made once and moved with a matrix; nothing made per frame.
+ */
+class LoadGlow(private val d: Float) {
+    private val wash = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val front = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val washShader = LinearGradient(0f, 0f, 1f, 0f,
+        intArrayOf(Retro.withAlpha(Retro.MUSTARD, 0f), Retro.withAlpha(Retro.MUSTARD, 0.10f), Retro.withAlpha(Retro.MUSTARD, 0.26f)),
+        floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+    private val sheenShader = LinearGradient(0f, 0f, 1f, 0f,
+        intArrayOf(Color.TRANSPARENT, Retro.withAlpha(Color.WHITE, 0.05f), Retro.withAlpha(Color.WHITE, 0.20f), Retro.withAlpha(Color.WHITE, 0.05f), Color.TRANSPARENT),
+        floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f), Shader.TileMode.CLAMP)
+    private val frontShader = RadialGradient(0f, 0f, 1f,
+        intArrayOf(Retro.withAlpha(Retro.MUSTARD, 0.55f), Retro.withAlpha(Retro.MUSTARD, 0.18f), Retro.withAlpha(Retro.MUSTARD, 0f)),
+        floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+    private val m = Matrix()
+    private val clip = Path()
+
+    init {
+        wash.shader = washShader
+        sheen.shader = sheenShader
+        front.shader = frontShader
+    }
+
+    /** Over [r] (rounded by [radius]): loaded [k] of the way (0 to 1), shown at [alpha], at [nowMs]. */
+    fun draw(c: Canvas, r: RectF, radius: Float, k: Float, alpha: Float, nowMs: Long) {
+        val a = alpha.coerceIn(0f, 1f)
+        if (a <= 0f || r.width() <= 0f) return
+        clip.rewind()
+        clip.addRoundRect(r, radius, radius, Path.Direction.CW)
+        c.save()
+        c.clipPath(clip)
+        val fx = r.left + r.width() * k.coerceIn(0f, 1f)
+        if (fx > r.left + 1f) {
+            m.setScale(fx - r.left, 1f)
+            m.postTranslate(r.left, 0f)
+            washShader.setLocalMatrix(m)
+            wash.alpha = (255 * a).toInt()
+            c.drawRect(r.left, r.top, fx, r.bottom, wash)
+        }
+        // The sheen: across in 1.1 s, eased, then a rest of 0.5 s.
+        val p = ((nowMs % 1600L) / 1100f).coerceAtMost(1f)
+        val e = p * p * (3f - 2f * p)
+        val bw = maxOf(r.height() * 2.2f, r.width() * 0.34f)
+        m.setScale(bw, 1f)
+        m.postSkew(-0.45f, 0f)
+        m.postTranslate(r.left - bw * 1.2f + (r.width() + bw * 1.6f) * e, r.top)
+        sheenShader.setLocalMatrix(m)
+        sheen.alpha = (255 * a).toInt()
+        c.drawRect(r, sheen)
+        // The front, breathing.
+        val breath = 0.8f + 0.2f * kotlin.math.sin(nowMs / 1000f * 2f * Math.PI.toFloat() / 1.3f)
+        val fr = r.height() * 0.95f
+        m.setScale(fr, fr)
+        m.postTranslate(fx, r.centerY())
+        frontShader.setLocalMatrix(m)
+        front.alpha = (255 * a * breath).toInt()
+        c.drawCircle(fx, r.centerY(), fr, front)
+        c.restore()
     }
 }
 
