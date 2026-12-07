@@ -66,6 +66,12 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
             }
         }
 
+    /**
+     * The screen as it is now, sharp, while it's frosted (its blurs are made from this): a tab growing into its page
+     * draws the page itself from it, live and whole. Null while it isn't frosted.
+     */
+    fun sharpPicture(): android.graphics.RenderNode? = if (frostK > 0f) sharpNode?.takeIf { it.hasDisplayList() } else null
+
     private fun mixFrost() {
         val k = frostK
         plainNode?.alpha = if (k <= 0.5f) 1f else 0f

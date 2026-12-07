@@ -219,6 +219,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         toMine(v, r, morph.from)
         browser.pageRect(morph.to)
         morph.tab = t
+        // A page that's already drawn grows as itself, live and whole; one not loaded since a restart, as its picture.
+        morph.live = !t.blank && (t.web?.let { it.isLaidOut && it.contentHeight > 0 } == true)
         morph.zoom = true
         morph.dock = null
         morph.k = 0f
@@ -226,19 +228,41 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.alpha = 1f
         ride.hidden = t
         grid.hidden = t
-        // The dock comes back with the page, so it's the browser's own again.
+        // The dock comes back with the page, so it's the browser's own again (still hidden: it fades in once landed).
         browser.handed = false
+        browser.lift(1f)
     }
 
-    /** The picked card [z] of the way to filling the page: the tabs page fading from round it, the dock coming back. */
+    /**
+     * The picked card [z] of the way to filling the page: the tabs page fading from round it. Behind it everything
+     * stays soft (the page doesn't sharpen under the card, so it's never there twice); it's swapped for the real
+     * page only once the card fills the screen ([landed]).
+     */
     private fun zoomAt(z: Float) {
         val k = z.coerceIn(0f, 1f)
         morph.k = k
         morph.invalidate()
-        behind.alpha = 1f - k
-        browser.frost = 1f - k
         page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
-        browser.lift(1f - k)
+    }
+
+    /**
+     * The card fills the screen: the blur goes and the browser shows through, the same page at the same size, in one
+     * frame (a live card simply goes; a picture fades into the page), then the dock fades in.
+     */
+    private fun landed(done: () -> Unit) {
+        zoomAt(1f)
+        behind.alpha = 0f
+        browser.frost = 0f
+        browser.liftBack()
+        if (morph.live) {
+            morph.on = false
+            morph.invalidate()
+            done()
+            return
+        }
+        val f = Motion.leave(1f)
+        f.to(0f)
+        Motion.run(this, f, { a -> morph.alpha = a.coerceIn(0f, 1f) }, done)
     }
 
     /** How fast the card was moving when it was let go (into its page), so the growing carries on from the finger. */
@@ -289,12 +313,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         // Eased all the way in: never past the page and back.
         s.snap(from, openSpeed.coerceIn(0f, 18f * (1f - from)))
         s.to(1f)
-        Motion.run(this, s, { z -> zoomAt(z) }) {
-            zoomAt(1f)
-            val f = Motion.leave(1f)
-            f.to(0f)
-            Motion.run(this, f, { a -> morph.alpha = a.coerceIn(0f, 1f) }, done)
-        }
+        Motion.run(this, s, { z -> zoomAt(z) }) { landed(done) }
     }
 
     override fun backPull(p: Float, fromLeft: Boolean) { if (gridK == 0f && opening == null) { openRun?.cancel(); reveal(1f - 0.3f * p) } }
@@ -582,6 +601,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         var zoom = false
         var k = 0f
         var tab: Tab? = null
+        /** Growing into its page: drawn as the page itself (the browser's own picture of it), not a picture of it. */
+        var live = false
         /** The dock's buttons as they were when it was handed over (null: it was melted into the line). */
         var dock: android.graphics.RenderNode? = null
         val from = RectF()
@@ -618,8 +639,24 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             now.set(from.left + (to.left - from.left) * m, from.top + (to.top - from.top) * m,
                 from.right + (to.right - from.right) * m, from.bottom + (to.bottom - from.bottom) * m)
+            // Growing into its page: the page itself, live, fitted to the card's width (its foot cut off by the card
+            // until it fills the screen); the picture under it only shows where the page hasn't drawn.
+            val node = if (zoom && live) browser.sharpPicture() else null
+            if (node != null && to.width() > 0f) {
+                clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)
+                c.save()
+                c.clipPath(clip)
+                c.drawColor(Retro.BG)
+                val s = now.width() / to.width()
+                c.translate(now.left, now.top)
+                c.scale(s, s)
+                c.translate(-to.left, -to.top)
+                c.clipRect(to)
+                c.drawRenderNode(node)
+                c.restore()
+            }
             // Its page comes through the glass as it rises (from the dock it starts as glass alone).
-            val seen = if (zoom) 1f else step(0.08f, 0.6f, kk)
+            val seen = if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
             if (seen > 0f) {
                 if (seen < 1f) {
                     val save = c.saveLayerAlpha(now.left - 2 * d, now.top - 2 * d, now.right + 2 * d, now.bottom + 2 * d, (255 * seen).toInt())

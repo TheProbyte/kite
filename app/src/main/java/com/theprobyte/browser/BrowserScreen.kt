@@ -576,8 +576,23 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** The dock (or the line) on its way up into the tabs, [k] of the way: its buttons fade as the glass leaves it. */
     fun lift(k: Float) {
+        liftRun?.cancel(); liftRun = null
+        setLift(k)
+    }
+
+    private fun setLift(k: Float) {
         liftK = k.coerceIn(0f, 1f)
         applyMelt(meltK)
+    }
+
+    private var liftRun: Motion.Runner? = null
+
+    /** The dock (or the line) fading back in, once a tab has grown into its page. */
+    fun liftBack() {
+        liftRun?.cancel()
+        val s = Motion.settle(liftK)
+        s.to(0f)
+        liftRun = Motion.run(this, s, { setLift(it) }) { liftRun = null }
     }
 
     /** The dock is the tabs page's to draw (its [TabsScreen.Morph] carries it up into the middle card). */
