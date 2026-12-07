@@ -77,9 +77,10 @@ object Glyphs {
             G.FORWARD -> { line(9f, 5f, 16f, 12f); line(16f, 12f, 9f, 19f) }
             // An open circle with its arrowhead at the gap: go again.
             G.RELOAD -> {
+                // Round the clock from the right, ending at the arrow's corner, which points on the way it turns.
                 r.set(x(5.5f), y(5.5f), x(18.5f), y(18.5f))
-                c.drawArc(r, -60f, 300f, false, p)
-                line(18.1f, 4.2f, 18.6f, 9.1f); line(18.6f, 9.1f, 13.8f, 8.6f)
+                c.drawArc(r, 40f, 300f, false, p)
+                line(18.1f, 9.8f, 18.1f, 5f); line(18.1f, 9.8f, 13.3f, 9.8f)
             }
             // A shield, a tick in it: kept safe.
             G.SHIELD -> {
