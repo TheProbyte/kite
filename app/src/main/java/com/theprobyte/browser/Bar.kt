@@ -123,13 +123,14 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
                 back.snap(0f); slide = 0f
                 Press.down(this, e.x, e.y, 0.97f)
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
-                parent?.requestDisallowInterceptTouchEvent(true)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (held) return true
                 val dx = e.x - downX
                 if (!sliding && abs(dx) > slop && abs(dx) > abs(e.y - downY)) {
                     sliding = true
+                    // Sideways is for tabs; down is left to the dock (a flick down melts it).
+                    parent?.requestDisallowInterceptTouchEvent(true)
                     removeCallbacks(hold)
                     Press.up(this, e.x, e.y, false)
                 }
@@ -238,5 +239,64 @@ class SiteTile(ctx: Context, private val sizeDp: Float = 56f) : View(ctx) {
             letters.color = Retro.blend(tone, Retro.INK, 0.25f)
             c.drawText(initials, width / 2f, height / 2f + letters.textSize * 0.35f, letters)
         }
+    }
+}
+
+/**
+ * The thin line the dock melts into while you read: a lock (or a warning for a plain http page) and the site,
+ * in Space Mono, with how far down the page you are as a mustard line along its top. It has its own strip at
+ * the bottom of the screen, and the page ends above it, so nothing is ever under it. Tap it for the dock.
+ */
+class ReadLine(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val bg = Paint().apply { color = Retro.SHEET }
+    private val track = Paint().apply { color = Retro.withAlpha(Retro.INK, 0.06f) }
+    private val fill = Paint().apply { color = Retro.MUSTARD }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.6f * resources.displayMetrics.density }
+    private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.mono; textSize = 12.5f * resources.displayMetrics.density }
+    /** The navigation bar under it (it draws there too, but keeps its words above). */
+    var inset = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** How clearly the words show: dim while the dock is up over it, full once it has melted. */
+    var lit = 1f
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private var host = ""
+    private var warn = false
+    private var read = 0f
+
+    init {
+        contentDescription = "Bring the bar up"
+        isClickable = true
+    }
+
+    fun set(host: String, warn: Boolean) {
+        if (host == this.host && warn == this.warn) return
+        this.host = host; this.warn = warn
+        contentDescription = "$host. Bring the bar up"
+        invalidate()
+    }
+
+    /** How far down the page is read, 0 to 1 (or how far it has loaded, while it loads). */
+    fun progress(k: Float) {
+        val v = k.coerceIn(0f, 1f)
+        if (abs(v - read) < 0.002f) return
+        read = v
+        invalidate()
+    }
+
+    override fun onDraw(c: Canvas) {
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
+        c.drawRect(0f, 0f, width.toFloat(), 2 * d, track)
+        if (read > 0f) c.drawRect(0f, 0f, width * read, 2 * d, fill)
+        val cy = (height - inset) / 2f + 1 * d
+        val color = if (warn) Retro.BRICK else Retro.DIM
+        val a = lit.coerceIn(0f, 1f)
+        words.color = Retro.withAlpha(color, a)
+        ink.color = Retro.withAlpha(color, a)
+        val text = TextUtils.ellipsize(host, words, width - 80 * d, TextUtils.TruncateAt.END)
+        val tw = words.measureText(text, 0, text.length)
+        val x = (width - tw - 18 * d) / 2f
+        Glyphs.draw(c, if (warn) Glyphs.G.GLOBE else Glyphs.G.LOCK, x + 6 * d, cy, 13 * d, ink)
+        c.drawText(text, 0, text.length, x + 18 * d, cy + words.textSize * 0.35f, words)
     }
 }

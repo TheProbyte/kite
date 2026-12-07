@@ -38,6 +38,11 @@ import kotlin.math.abs
  * new tab page ([NewTabPage]): its sky, your favorites, and search near the thumb.
  */
 class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
+    companion object {
+        /** How long the dock stays up before it melts (screenshots hold it up longer). */
+        var meltAfterMs = 3500L
+    }
+
     private val d = resources.displayMetrics.density
     private val prefs = KiteApp.prefs(context)
     private val main = Handler(Looper.getMainLooper())
@@ -46,7 +51,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val strip = View(context)
     private val stage = FrameLayout(context)
     val newTab = NewTabPage(context, this)
-    private val dock = Ui.vbox(context)
+    private val dock = DockBox()
+    /** The thin line the dock melts into while you read. */
+    private val line = ReadLine(context)
     private val bar = Ui.hbox(context)
     private val backButton = RoundButton(context, Glyphs.G.BACK) { goBack() }
     val pill = AddressPill(context, onOpen = { openAddress() }, onReload = { reloadOrStop() }, onSwipe = { step(it) }, onHold = { linkMenu() })
@@ -68,11 +75,16 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private var bottom = 0
     private var shownWeb: WebView? = null
 
-    // The dock slipping away while you read (above init: show() moves it).
+    // The dock melting into the line while you read (above init: show() moves it).
     private var dockShown = true
     private var dockRun: Motion.Runner? = null
     private val dockSpring = Motion.follow(0f)
+    /** 0: the dock up; 1: melted into the line. */
+    private var meltK = 0f
     private var scrolled = 0
+    /** The line's own strip above the navigation bar. */
+    private val lineRoom = (34 * d).toInt()
+    private val meltLater = Runnable { if (canMelt()) hideDock() }
 
     init {
         Trackers.load(context)
@@ -87,6 +99,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.background = Glass(26 * d, d, Retro.withAlpha(Retro.SHEET, 0.96f), Glass.Depth.PANEL)
         dock.setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
         dock.isClickable = true
+        // A small grip at the top: the dock can be flicked down into the line.
+        dock.addView(View(context).apply {
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 2 * d; setColor(Retro.withAlpha(Retro.INK, 0.2f)) }
+        }, LinearLayout.LayoutParams((36 * d).toInt(), (4 * d).toInt()).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = (8 * d).toInt(); topMargin = (-4 * d).toInt() })
         backButton.size = 48
         menuButton.size = 48
         bar.gravity = Gravity.CENTER_VERTICAL
@@ -98,7 +114,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         buildFind()
         dock.addView(findRow, Ui.lp())
         findRow.visibility = View.GONE
+        line.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); showDock() }
+        addView(line, LayoutParams(Ui.MATCH, lineRoom, Gravity.BOTTOM))
         addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
+        dock.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) fitStage() }
 
         full.setBackgroundColor(Color.BLACK)
         full.visibility = View.GONE
@@ -124,10 +143,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         bottom = b
         (strip.layoutParams as LayoutParams).let { if (it.height != t) { it.height = t; strip.layoutParams = it } }
         (stage.layoutParams as LayoutParams).let {
-            if (it.topMargin != t || it.bottomMargin != b || it.leftMargin != l || it.rightMargin != r) {
-                it.topMargin = t; it.bottomMargin = b; it.leftMargin = l; it.rightMargin = r; stage.layoutParams = it
+            if (it.topMargin != t || it.leftMargin != l || it.rightMargin != r) {
+                it.topMargin = t; it.leftMargin = l; it.rightMargin = r; stage.layoutParams = it
             }
         }
+        fitStage()
         (dock.layoutParams as LayoutParams).let { if (it.bottomMargin != b + (6 * d).toInt()) { it.bottomMargin = b + (6 * d).toInt(); dock.layoutParams = it } }
         newTab.inset(t, dockRoom())
         // Typing into the page: the dock steps aside so the field shows over the keyboard.
@@ -137,37 +157,160 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private fun dockRoom() = (80 * d).toInt()
 
-    override fun dockHeight(): Int = if (dockShown) dock.height + (6 * d).toInt() else 0
+    override fun dockHeight(): Int = if (dockShown) dock.height + (6 * d).toInt() else if (line.visibility == View.VISIBLE) lineRoom else 0
 
-    // ---- The dock slipping away while you read ----
+    /** Whether the page shown has the line (a page, with Settings › Pages › Melt the dock on). */
+    private fun melts(): Boolean = Tabs.now?.blank == false && prefs.hideDock
 
+    /**
+     * Where the page ends: above the line's strip, so nothing is ever under the line (the dock covers a sliver
+     * only while it's up); above the whole dock when it never melts; the new tab page runs under the dock.
+     */
+    private fun fitStage() {
+        val t = Tabs.now
+        val reserve = when {
+            t == null || t.blank -> 0
+            prefs.hideDock -> lineRoom
+            else -> (if (dock.height > 0) dock.height else (72 * d).toInt()) + (12 * d).toInt()
+        }
+        (stage.layoutParams as LayoutParams).let { if (it.bottomMargin != bottom + reserve) { it.bottomMargin = bottom + reserve; stage.layoutParams = it } }
+        val show = melts()
+        line.visibility = if (show) View.VISIBLE else View.GONE
+        line.inset = bottom
+        (line.layoutParams as LayoutParams).let { if (it.height != lineRoom + bottom) { it.height = lineRoom + bottom; line.layoutParams = it } }
+        if (!show && !dockShown) { dockShown = true; meltK = 0f; dockRun?.cancel(); applyMelt(0f); dock.visibility = View.VISIBLE }
+    }
+
+    // ---- The dock melting into the line while you read ----
+
+    private fun canMelt(): Boolean {
+        val t = Tabs.now ?: return false
+        return dockShown && melts() && t.progress >= 100 && findRow.visibility != View.VISIBLE && full.visibility != View.VISIBLE
+    }
+
+    /** A few seconds after the dock comes up (and nothing's touched it), it melts. */
+    private fun meltSoon() {
+        main.removeCallbacks(meltLater)
+        if (melts()) main.postDelayed(meltLater, meltAfterMs)
+    }
 
     private fun hideDock() {
-        if (!dockShown || !prefs.hideDock && rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true) return
+        main.removeCallbacks(meltLater)
+        val typing = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        if (!dockShown || !(melts() || typing && Tabs.now?.blank == false)) return
         if (findRow.visibility == View.VISIBLE) return
         dockShown = false
         moveDock(1f)
     }
 
     private fun showDock() {
+        meltSoon()
         if (dockShown) return
         dockShown = true
+        dock.visibility = View.VISIBLE
         moveDock(0f)
     }
 
     private fun moveDock(to: Float) {
         dockRun?.cancel()
-        dockSpring.snap(dock.translationY / (dock.height + bottom + 12 * d).coerceAtLeast(1f))
+        dockSpring.snap(meltK)
         dockSpring.to(to)
-        dockRun = Motion.run(dock, dockSpring, { k -> dock.translationY = k * (dock.height + bottom + 12 * d) })
+        dockRun = Motion.run(dock, dockSpring, { k -> meltK = k; applyMelt(k) }) {
+            // Melted, it takes no touches: the page and the line are under it.
+            if (to >= 1f && !dockShown) dock.visibility = View.INVISIBLE
+        }
+    }
+
+    /** The dock at [k] of the way into the line: narrowing and sinking from its foot, its buttons fading first. */
+    private fun applyMelt(k: Float) {
+        dock.pivotX = dock.width / 2f
+        dock.pivotY = dock.height.toFloat()
+        dock.scaleX = 1f - 0.45f * k
+        dock.scaleY = 1f - 0.55f * k
+        dock.translationY = k * 10 * d
+        dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f)
+        line.lit = 0.25f + 0.75f * k.coerceIn(0f, 1f)
     }
 
     private fun scrolledBy(y: Int, dy: Int) {
+        readLine()
         if (y <= 0) { scrolled = 0; showDock(); return }
         if ((dy > 0) != (scrolled > 0)) scrolled = 0
         scrolled += dy
         if (scrolled > 28 * d && y > 60 * d) hideDock()
         else if (scrolled < -28 * d) showDock()
+    }
+
+    /** The line's mustard: how far it has loaded while loading, then how far down it's read. */
+    @Suppress("DEPRECATION")
+    private fun readLine() {
+        val t = Tabs.now ?: return
+        val w = shownWeb
+        if (t.progress < 100 || w == null) { line.progress(t.progress / 100f); return }
+        val range = w.contentHeight * w.scale - w.height
+        line.progress(if (range <= 1f) 1f else w.scrollY / range)
+    }
+
+    /**
+     * The dock, which a flick down melts into the line. Sideways belongs to the address (tabs), so only a drag
+     * that's mostly down is taken; the dock follows the finger, and let go it melts or comes back up.
+     */
+    private inner class DockBox : LinearLayout(context) {
+        private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        private var x0 = 0f
+        private var y0 = 0f
+        private var dragging = false
+        private var vt: android.view.VelocityTracker? = null
+
+        init { orientation = VERTICAL }
+
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> main.removeCallbacks(meltLater)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dockShown && !dragging) meltSoon()
+            }
+            return super.dispatchTouchEvent(e)
+        }
+
+        private fun start(e: MotionEvent) {
+            x0 = e.rawX; y0 = e.rawY; dragging = false
+            vt?.recycle()
+            vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+        }
+
+        private fun wantsDrag(e: MotionEvent): Boolean {
+            val dy = e.rawY - y0
+            return melts() && findRow.visibility != View.VISIBLE && dy > slop && dy > abs(e.rawX - x0) * 1.2f
+        }
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> start(e)
+                MotionEvent.ACTION_MOVE -> { vt?.addMovement(e); if (wantsDrag(e)) { dragging = true; dockRun?.cancel(); return true } }
+            }
+            return false
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> start(e)
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    if (!dragging && wantsDrag(e)) { dragging = true; dockRun?.cancel() }
+                    if (dragging) {
+                        meltK = ((e.rawY - y0 - slop) / (height * 1.1f)).coerceIn(0f, 1f)
+                        applyMelt(meltK)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+                    dragging = false
+                    val v = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
+                    if (e.actionMasked == MotionEvent.ACTION_UP && (meltK > 0.3f || v > 700 * d)) { Buzz.buzz(this, Buzz.Kind.SOFT); hideDock() }
+                    else moveDock(0f)
+                }
+            }
+            return true
+        }
     }
 
     // ---- Tabs ----
@@ -199,8 +342,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }
         strip.setBackgroundColor(if (t.tint != 0) t.tint else Color.TRANSPARENT)
         lightBars(t.tint)
+        fitStage()
         sayTab()
         showDock()
+        readLine()
         Tabs.save(context)
     }
 
@@ -217,6 +362,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private fun sayTab() {
         val t = Tabs.now
         pill.set(t)
+        if (t != null && !t.blank) line.set(Address.shown(t.url), t.url.startsWith("http:"))
         tabsButton.count = Tabs.all.size
         backButton.alpha = if (t != null && (t.web?.canGoBack() == true || t.opener != 0L)) 1f else 0.45f
     }
@@ -386,12 +532,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now ?: return
         if (t.blank) newTab.refresh()
         t.web?.let { Web.apply(it, t, prefs) }
+        fitStage()
         sayTab()
+        showDock()
     }
 
     // ---- What a page tells us ----
 
-    override fun progressed(t: Tab) { if (t === Tabs.now) pill.set(t) }
+    override fun progressed(t: Tab) { if (t === Tabs.now) { pill.set(t); readLine() } }
     override fun started(t: Tab) {
         if (t !== Tabs.now) return
         strip.setBackgroundColor(Color.TRANSPARENT)
@@ -401,6 +549,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     override fun finished(t: Tab) {
         if (t !== Tabs.now) { Tabs.save(context); return }
         sayTab()
+        readLine()
+        if (dockShown) meltSoon()
         Tabs.save(context)
         // The page's own colour (its theme-color) under the status bar.
         t.web?.evaluateJavascript("(function(){var m=document.querySelector('meta[name=\"theme-color\"]');return m?m.content:'';})()") { v ->
@@ -597,6 +747,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun demoMenu() = menu()
     fun demoLinkMenu() = linkMenu()
     fun demoTabs() = openTabs()
+    fun demoMelt() = hideDock()
 
     // ---- The menu ----
 
