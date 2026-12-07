@@ -835,7 +835,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // Only while nothing's over the page: the picture is taken from the screen as it is.
         if (host.top() !== this) { done(); return }
         val w = shownWeb
-        if (t.blank || w == null || !w.isLaidOut || w.width == 0 || !Probe.thumb) { done(); return }
+        if (t.blank || w == null || !w.isLaidOut || w.width == 0) { done(); return }
         val at = IntArray(2)
         w.getLocationInWindow(at)
         // The page's top as it shows (a card shows no more; a loaded tab grows as the page itself), sharp enough for a

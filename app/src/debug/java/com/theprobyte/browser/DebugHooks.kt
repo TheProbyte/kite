@@ -45,14 +45,6 @@ object DebugHooks {
     private fun go(a: MainActivity, shot: String) {
         // The biggest tab cards only for their own shot (the setting is kept between shots).
         KiteApp.prefs(a).tabSize = if (shot == "tabs_big") 2 else 0
-        if (shot.startsWith("probe")) {
-            Probe.glow = shot == "probe_glow" || shot == "probe_all"
-            Probe.icons = shot == "probe_icons" || shot == "probe_all"
-            Probe.thumb = shot == "probe_thumb" || shot == "probe_all"
-            Probe.fade = shot == "probe_fade" || shot == "probe_all"
-            tabs(0); browser(a)
-            return
-        }
         when (shot) {
             "newtab" -> { tabs(3); browser(a) }
             "page" -> { tabs(0); browser(a) }

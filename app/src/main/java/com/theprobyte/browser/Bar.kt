@@ -208,7 +208,7 @@ class LoadGlow(private val d: Float) {
     /** Over [r] (rounded by [radius]): loaded [k] of the way (0 to 1), shown at [alpha], at [nowMs]. */
     fun draw(c: Canvas, r: RectF, radius: Float, k: Float, alpha: Float, nowMs: Long) {
         val a = alpha.coerceIn(0f, 1f)
-        if (!Probe.glow || a <= 0f || r.width() <= 0f) return
+        if (a <= 0f || r.width() <= 0f) return
         clip.rewind()
         clip.addRoundRect(r, radius, radius, Path.Direction.CW)
         c.save()
@@ -442,7 +442,6 @@ class ReadLine(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
-        if (!Probe.fade) return
         val h = height.toFloat()
         val foot = h - inset
         // The fade: clear at the top, deepening to the house background by the words, solid over the navigation bar.
