@@ -18,11 +18,25 @@
   }
   scores.forEach(function (v, k) { if (v > top) { top = v; best = k; } });
   // No article: a page that's still mostly words (a forum, a doc, a list of answers) is read whole instead.
+  var whole = document.querySelector('main, [role="main"]') || document.body;
   var loose = !best || top < 6;
-  if (loose) best = document.querySelector('main, [role="main"]') || document.body;
+  if (loose) best = whole;
   var art = !loose && best.closest('article');
   if (art && words(art).length < words(best).length * 3) best = art;
+  var first = read(best, loose);
+  // A page of many short parts (a studio's home, a landing page) can have one wordy box that isn't the point:
+  // when that box is too short to read, the whole page is read instead.
+  if (first.total < (loose ? 400 : 600) && !loose) { best = whole; loose = true; first = read(best, loose); }
+  if (first.total < 400) return JSON.stringify({ ok: false });
+  return JSON.stringify({
+    ok: true,
+    title: first.title,
+    site: meta('meta[property="og:site_name"]'),
+    by: meta('meta[name="author"]'),
+    blocks: first.out
+  });
 
+  function read(best, loose) {
   // The article's own heading reads best; the tab's title often carries the site's name too.
   var h1 = best.querySelector('h1') || (best.parentElement && best.parentElement.querySelector('h1')) || document.querySelector('article h1, main h1');
   var title = (h1 && words(h1)) || meta('meta[property="og:title"]') || document.title || '';
@@ -62,12 +76,6 @@
     out.push({ t: kind, x: text.slice(0, 20000) });
     total += text.length;
   }
-  if (total < (loose ? 400 : 600)) return JSON.stringify({ ok: false });
-  return JSON.stringify({
-    ok: true,
-    title: title,
-    site: meta('meta[property="og:site_name"]'),
-    by: meta('meta[name="author"]'),
-    blocks: out
-  });
+  return { out: out, total: total, title: title };
+  }
 })()
