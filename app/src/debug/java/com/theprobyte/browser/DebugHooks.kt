@@ -21,6 +21,13 @@ object DebugHooks {
         if (shot == "first") { Tabs.useDemo(listOf(Tabs.make()), 0); browser(a); return }
         Store.useDemo()
         Sites.demo = true
+        Folders.useDemo(listOf(
+            Folder("Trip to the coast", arrayListOf(
+                Kept("https://tidepool.example/tides", "Tides this week · Tidepool"),
+                Kept("https://trailbook.example/cliff-walk", "Cliff walk · Trailbook"),
+                Kept("https://kettleandcrumb.example/picnic", "A picnic loaf · Kettle & Crumb", "Picnic loaf"))),
+            Folder("Gifts", arrayListOf(Kept("https://inkwell.example/notebooks", "Notebooks that lie flat · Inkwell"))),
+        ))
         KiteApp.prefs(a).blockedAll = 1284L
         go(a, shot)
     }
@@ -109,6 +116,20 @@ object DebugHooks {
                 Tabs.current = Tabs.all.indexOf(p2)
                 val b = browser(a)
                 b.postDelayed({ b.demoTabs() }, 2500)
+            }
+            "folders" -> { tabs(1); val b = browser(a); a.push(FoldersScreen(a, b), slide = false) }
+            "folder" -> { tabs(1); val b = browser(a); a.push(FoldersScreen(a, b, Folders.all[0]), slide = false) }
+            "tidy_up" -> {
+                tabs(1)
+                Tabs.all.addAll(0, listOf(
+                    Tabs.make("https://inkwell.example/notebooks", "Notebooks that lie flat · Inkwell"),
+                    Tabs.make("https://inkwell.example/pens", "Fountain pens for everyday writing · Inkwell"),
+                    Tabs.make("https://inkwell.example/ink", "Inks · Inkwell"),
+                    Tabs.make("https://trailbook.example/ridge-loop", "Cedar Ridge loop · Trailbook"),
+                ))
+                Tabs.current += 4
+                val b = browser(a)
+                a.push(TidyUpScreen(a, b), slide = false)
             }
             "menu" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMenu() }, 2500) }
             "link_menu" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoLinkMenu() }, 2500) }
