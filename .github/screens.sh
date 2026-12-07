@@ -7,24 +7,51 @@ P=com.theprobyte.browser
 APK="$1"; OUT="$2"
 mkdir -p "$OUT"
 "$A" install -r "$APK"
-for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$A" shell settings put global "$k" 0; done
-"$A" shell svc power stayon true
-"$A" shell settings put system screen_off_timeout 2147483647
-"$A" shell settings put secure lockscreen.disabled 1 || true
-"$A" shell locksettings set-disabled true || true
 wake() {
   "$A" shell input keyevent KEYCODE_WAKEUP || true
   "$A" shell wm dismiss-keyguard || true
   "$A" shell input keyevent 82 || true
 }
-wake
+ready() {
+  for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$A" shell settings put global "$k" 0; done
+  "$A" shell svc power stayon true
+  "$A" shell settings put system screen_off_timeout 2147483647
+  "$A" shell settings put secure lockscreen.disabled 1 || true
+  "$A" shell locksettings set-disabled true || true
+  wake
+  # The log as it happens (kept even if the emulator dies part way; added to after a restart).
+  "$A" logcat -v time >> "$OUT/live.txt" 2>&1 &
+}
 "$A" logcat -c
-# The log as it happens (kept even if the emulator dies part way).
-"$A" logcat -v time > "$OUT/live.txt" 2>&1 &
+ready
 
-# The emulator gone (it sometimes dies): say where, and stop rather than wait for it forever.
+# The runners' emulator sometimes dies on its own (qemu simply gone, no crash, plenty of memory; the same build
+# got every shot one run and 15 the next). It's started again, the app still on it, and the shots carry on.
+RESTARTS=0
+again() {
+  RESTARTS=$((RESTARTS + 1))
+  echo "::warning::The emulator stopped before $1; starting it again ($RESTARTS)."
+  echo "== emulator restarted before $1" >> "$OUT/live.txt"
+  pkill -f qemu-system || true
+  sleep 2
+  nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-metrics -gpu swiftshader_indirect \
+    -no-snapshot -camera-back none -camera-front none >> emulator.log 2>&1 &
+  timeout 30 "$A" wait-for-device || true
+  for i in $(seq 1 60); do
+    [ "$(timeout 10 "$A" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+    sleep 4
+  done
+  sleep 8
+  ready
+  # The hooks' plain fade first, as on the first open.
+  timeout 30 "$A" shell am start -n $P/.MainActivity --es shot first > /dev/null
+  sleep 6
+}
+
+# The emulator gone: started again (3 times at most), else say where, and stop rather than wait for it forever.
 alive() {
   if [ "$(timeout 15 "$A" get-state 2>/dev/null)" != "device" ]; then
+    if [ "$RESTARTS" -lt 3 ]; then again "$1"; return; fi
     echo "::error::The emulator stopped answering before $1."
     tail -60 "$OUT/live.txt"
     exit 1
@@ -40,6 +67,14 @@ shot() {
   # 6 s: room for a page to load, settle and take its tab's picture before the screenshot.
   sleep "${2:-6}"
   snap "$1"
+  # Gone while it was being taken: once more, on the emulator started again.
+  if [ ! -s "$OUT/$1.png" ] && [ "$RESTARTS" -lt 3 ]; then
+    again "$1"
+    wake
+    timeout 30 "$A" shell am start -n $P/.MainActivity --es shot "$1" > /dev/null
+    sleep "${2:-6}"
+    snap "$1"
+  fi
 }
 
 # What went wrong, if anything did, and how smooth the frames were.
