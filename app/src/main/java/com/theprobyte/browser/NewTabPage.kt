@@ -71,6 +71,7 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
     }
 
     fun refresh() {
+        Outside.ask(context) { sky.invalidate() }
         val h = LocalTime.now().hour
         hello.text = when (h) {
             in 5..11 -> "Good morning"

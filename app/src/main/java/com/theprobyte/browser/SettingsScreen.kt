@@ -503,7 +503,7 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 Toggle(context, prefs.readMark) { v -> prefs.readMark = v })),
             keep("pull", Ui.row(context, "Pull down to reload", "Past the top of a page, a circle comes down with your finger; let go once it lights",
                 Toggle(context, prefs.pullReload) { v -> prefs.pullReload = v; host.home()?.pullChanged() })),
-            keep("sky", Ui.row(context, "Sky on the new tab page", "The hour's sky, moving slowly: stars at night, clouds by day",
+            keep("sky", Ui.row(context, "Sky on the new tab page", "The hour's sky, moving slowly: stars at night, clouds by day, and with Chime, the weather outside",
                 Toggle(context, prefs.sky) { v -> prefs.sky = v })),
         )
     }

@@ -16,7 +16,8 @@ import kotlin.math.sin
 
 /**
  * The new tab page's sky, as Chime's alarms room has it: the light of the hour (dawn's rose, a clear day, dusk, stars at
- * night), clouds drifting by day, the sun or a crescent moon in the corner. It moves only while its screen is on
+ * night), clouds drifting by day, the sun or a crescent moon in the corner. With Chime on the phone, the weather outside
+ * too ([Outside]): grey and heavier clouds, drizzle, rain, a storm's darker rain, snow or fog. It moves only while its screen is on
  * top and the phone allows animation; everything in it is worked out from the time, so nothing is made as it draws.
  * It's drawn once into a node, and that node again small and blurred for the frosted glass over it ([Frost]).
  */
@@ -109,6 +110,14 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
     private fun sky(c: Canvas, t: Float, a: Float) {
         if (a <= 0.004f) return
         val h = hour
+        val w = Outside.now()
+        // How grey it is, how much of the sun, moon and stars shows through, and how many clouds.
+        val grey = when (w) { Outside.Kind.CLOUD -> 0.55f; Outside.Kind.FOG -> 0.6f; Outside.Kind.DRIZZLE -> 0.45f
+            Outside.Kind.RAIN -> 0.6f; Outside.Kind.SNOW -> 0.4f; Outside.Kind.STORM -> 0.85f; else -> 0f }
+        val through = when (w) { null, Outside.Kind.CLEAR, Outside.Kind.PARTLY -> 1f; Outside.Kind.CLOUD -> 0.3f
+            Outside.Kind.DRIZZLE -> 0.3f; else -> 0.12f }
+        val many = when (w) { Outside.Kind.CLEAR -> 1; null, Outside.Kind.PARTLY -> 3; Outside.Kind.FOG -> 2
+            Outside.Kind.DRIZZLE, Outside.Kind.SNOW -> 4; Outside.Kind.CLOUD, Outside.Kind.RAIN -> 5; Outside.Kind.STORM -> 6 }
         val night = Color.parseColor("#2A2F6E")
         val dawn = Color.parseColor("#D9725C")
         val noon = Color.parseColor("#3C8DB5")
@@ -122,18 +131,77 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
             h < 21.5f -> Retro.blend(dusk, night, (h - 19f) / 2.5f)
             else -> night
         }
-        wash(c, tone, 0.34f * a)
         val dark = when { h < 5f || h > 21f -> 1f; h < 7f -> (7f - h) / 2f; h > 19f -> (h - 19f) / 2f; else -> 0f }
+        val overcast = if (w == Outside.Kind.STORM) STORM_GREY else OVERCAST
+        wash(c, Retro.blend(tone, Retro.blend(overcast, night, dark * 0.6f), grey), 0.34f * a)
         if (dark > 0f) {
-            stars(c, t, a * dark, 46, 0.5f)
-            moon(c, a * dark, width * 0.82f, height * 0.09f)
+            stars(c, t, a * dark * through, 46, 0.5f)
+            moon(c, a * dark * through, width * 0.82f, height * 0.09f)
         }
         if (dark < 1f) {
             val warm = Retro.blend(Color.parseColor("#F08A4B"), Color.parseColor("#F6C453"), if (h in 7f..17f) 1f else 0.4f)
-            soft(c, width * 0.84f, height * 0.08f, 120 * d, warm, 0.14f * a * (1f - dark))
-            dot.color = Retro.withAlpha(Retro.blend(warm, Color.WHITE, 0.3f), 0.8f * a * (1f - dark))
+            soft(c, width * 0.84f, height * 0.08f, 120 * d, warm, 0.14f * a * (1f - dark) * through)
+            dot.color = Retro.withAlpha(Retro.blend(warm, Color.WHITE, 0.3f), 0.8f * a * (1f - dark) * through)
             c.drawCircle(width * 0.84f, height * 0.08f, 18 * d, dot)
-            drift(c, t, a * (1f - dark), 3, Retro.INK, 0.045f, 0.2f)
+        }
+        // Clouds by day, and by night too once it's grey (dimmer then).
+        val clouded = (1f - dark) + dark * grey * 0.7f
+        if (clouded > 0f) drift(c, t, a * clouded, many, Retro.INK, 0.045f + 0.035f * grey, 0.2f + 0.12f * grey)
+        when (w) {
+            Outside.Kind.DRIZZLE -> rain(c, t, a, 34, 8 * d, 300 * d, 0.16f)
+            Outside.Kind.RAIN -> rain(c, t, a, 60, 15 * d, 620 * d, 0.2f)
+            Outside.Kind.STORM -> rain(c, t, a, 84, 20 * d, 780 * d, 0.24f)
+            Outside.Kind.SNOW -> snow(c, t, a, 54)
+            Outside.Kind.FOG -> fog(c, t, a)
+            else -> {}
+        }
+    }
+
+    private val drop = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private val fogBand = Paint()
+    private var fogFor = 0
+    private val fogAt = android.graphics.Matrix()
+
+    /** Rain falling a little aslant, each drop at its own speed, fading out down the screen. */
+    private fun rain(c: Canvas, t: Float, a: Float, n: Int, len: Float, speed: Float, strength: Float) {
+        val reach = height * 0.78f
+        drop.strokeWidth = (if (len < 10 * d) 1f else 1.3f) * d
+        for (i in 0 until n) {
+            val sp = speed * (0.8f + 0.4f * hash(i, 22))
+            val y = (t * sp + hash(i, 23) * reach) % reach
+            val x = hash(i, 21) * (width + 80 * d) - y * 0.16f
+            val fade = 1f - y / reach
+            drop.color = Retro.withAlpha(Retro.INK, a * strength * fade * (0.55f + 0.45f * hash(i, 24)))
+            c.drawLine(x, y, x - len * 0.16f, y + len, drop)
+        }
+    }
+
+    /** Snow drifting down slowly, swaying, fading lower down. */
+    private fun snow(c: Canvas, t: Float, a: Float, n: Int) {
+        val reach = height * 0.8f
+        for (i in 0 until n) {
+            val sp = (22f + 26f * hash(i, 32)) * d
+            val y = (t * sp + hash(i, 33) * reach) % reach
+            val x = hash(i, 31) * width + 12 * d * sin(t * (0.5f + 0.5f * hash(i, 34)) + i)
+            dot.color = Retro.withAlpha(Color.WHITE, a * 0.55f * (1f - y / reach) * (0.5f + 0.5f * hash(i, 35)))
+            c.drawCircle(x, y, (1.2f + 1.6f * hash(i, 36)) * d, dot)
+        }
+    }
+
+    /** Fog: soft pale bands across the sky, slowly rising and falling. */
+    private fun fog(c: Canvas, t: Float, a: Float) {
+        if (fogFor != height) {
+            fogFor = height
+            fogBand.shader = LinearGradient(0f, 0f, 0f, 1f, intArrayOf(Color.TRANSPARENT, Color.WHITE, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        }
+        val band = 90 * d
+        for (i in 0 until 3) {
+            val y = height * (0.1f + 0.16f * i) + 10 * d * sin(t * 0.12f + i * 2f)
+            fogAt.setScale(1f, band); fogAt.postTranslate(0f, y)
+            fogBand.shader.setLocalMatrix(fogAt)
+            fogBand.alpha = (255 * a * (0.07f + 0.025f * sin(t * 0.2f + i))).toInt().coerceIn(0, 255)
+            c.drawRect(0f, y, width.toFloat(), y + band, fogBand)
         }
     }
 
@@ -212,10 +280,52 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
         }
     }
 
+    private companion object {
+        val OVERCAST = Color.parseColor("#59636F")
+        val STORM_GREY = Color.parseColor("#2F3540")
+    }
+
     private fun hash(i: Int, salt: Int): Float {
         var x = i * 374761393 + salt * 668265263
         x = (x xor (x ushr 13)) * 1274126177
         x = x xor (x ushr 16)
         return (x and 0xFFFFFF) / 16777216f
+    }
+}
+
+/**
+ * The weather outside, as Chime (the sibling clock) last heard it: read from Chime on the phone, only when it's there
+ * (it answers only Kite signed with its key). Kite itself asks nothing of the internet for it.
+ */
+object Outside {
+    enum class Kind { CLEAR, PARTLY, CLOUD, FOG, DRIZZLE, RAIN, SNOW, STORM }
+
+    @Volatile private var kind: Kind? = null
+    /** Screenshots: a made-up sky. */
+    @Volatile var demo: Kind? = null
+    private var askedAt = 0L
+    private val URI = android.net.Uri.parse("content://com.theprobyte.clock.pane/weather")
+
+    fun now(): Kind? = demo ?: kind
+
+    /** Reads it from Chime again in the background (at most every 10 minutes); [changed] hears, on the main thread, if it did. */
+    fun ask(ctx: Context, changed: () -> Unit) {
+        if (demo != null) return
+        val ms = SystemClock.elapsedRealtime()
+        if (askedAt != 0L && ms - askedAt < 10 * 60_000L) return
+        askedAt = ms
+        val app = ctx.applicationContext
+        Thread {
+            var k: Kind? = null
+            try {
+                app.contentResolver.query(URI, null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) k = try { Kind.valueOf(c.getString(0)) } catch (e: Exception) { null }
+                }
+            } catch (e: Exception) { }
+            if (k != kind) {
+                kind = k
+                android.os.Handler(android.os.Looper.getMainLooper()).post(changed)
+            }
+        }.start()
     }
 }
