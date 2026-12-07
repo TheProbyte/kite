@@ -37,8 +37,7 @@ shot() {
   alive "$1"
   wake
   timeout 30 "$A" shell am start -n $P/.MainActivity --es shot "$1" > /dev/null
-  # 6 s: a page takes its tab's picture a moment after it loads, and a screenshot taken at the same moment
-  # stopped the emulator (three runs in a row at 4 s, never at 6).
+  # 6 s: room for a page to load, settle and take its tab's picture before the screenshot.
   sleep "${2:-6}"
   snap "$1"
 }
