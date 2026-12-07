@@ -1241,20 +1241,22 @@ class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) 
 }
 
 /**
- * A tab's picture on its card, the same in the carousel and while it moves (out of the dock, into its page): its
- * page (the top, across), its soft picture from last time, frosted, or, with neither, its site as glass in its own
- * colour, as Vault draws an item. [fit] 0 crops the page to fill the card; 1 fits its width (as on the screen).
+ * A tab's picture on its card, the same in the carousel, the grid and while it moves: its page (the top, across),
+ * its sharp picture from last time, or, with neither, its site's mark as glass on a wash of its colour, its name
+ * under it. [fit] 0 crops the page to fill the card; 1 fits its width (as on the screen).
  */
 class CardArt(private val d: Float) {
     private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val big = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textAlign = Paint.Align.CENTER }
     private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textAlign = Paint.Align.CENTER; color = Retro.DIM }
+    private val mark = MarkArt(d)
     private val clip = Path()
     private val dst = RectF()
     private val tile = RectF()
+
+    /** The picture a card shows: the page as it was last on screen, or kept from before (an old blurry one doesn't count). */
+    fun pictureOf(t: Tab): Bitmap? = t.thumb ?: t.shot?.takeIf { it.width >= 150 }
 
     fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float) {
         clip.reset()
@@ -1263,7 +1265,7 @@ class CardArt(private val d: Float) {
         c.clipPath(clip)
         fill.color = Retro.SHEET
         c.drawRect(r, fill)
-        val b = t.thumb ?: t.shot
+        val b = pictureOf(t)
         if (b != null && !t.blank) {
             // Across the top, crop to fill (a card) easing into fitting the width (the page itself).
             val crop = max(r.width() / b.width, r.height() / b.height)
@@ -1271,18 +1273,11 @@ class CardArt(private val d: Float) {
             val w = b.width * s
             dst.set(r.centerX() - w / 2, r.top, r.centerX() + w / 2, r.top + b.height * s)
             c.drawBitmap(b, null, dst, pic)
-            if (t.thumb == null) {
-                // From last time: frosted, a soft light across its top, so it reads as glass until the page is back.
-                fill.color = Retro.withAlpha(Retro.SHEET, 0.26f)
-                c.drawRect(r, fill)
-                line.color = Retro.withAlpha(Retro.INK, 0.22f)
-                c.drawLine(r.left + radius, r.top + d, r.right - radius, r.top + d, line)
-            }
         } else {
             val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
-            fill.color = Retro.withAlpha(tone, if (t.blank) 0.06f else 0.16f)
+            fill.color = Retro.withAlpha(tone, if (t.blank) 0.06f else 0.14f)
             c.drawRect(r, fill)
-            val cy = r.centerY() - 10 * d
+            val cy = r.centerY() - 12 * d
             if (t.blank) {
                 ink.color = Retro.withAlpha(Retro.INK, 0.4f)
                 ink.strokeWidth = 0f
@@ -1290,18 +1285,10 @@ class CardArt(private val d: Float) {
                 small.textSize = 12.5f * d
                 if (r.width() > 90 * d) c.drawText("New tab", r.centerX(), cy + 38 * d, small)
             } else {
-                // The site's tile: glass, its initials in its colour.
-                val s = min(r.width() * 0.42f, 76 * d)
+                // Its site's mark, big, as glass.
+                val s = min(r.width() * 0.46f, 96 * d)
                 tile.set(r.centerX() - s / 2, cy - s / 2, r.centerX() + s / 2, cy + s / 2)
-                fill.color = Retro.withAlpha(Retro.SHEET, 0.72f)
-                c.drawRoundRect(tile, s * 0.3f, s * 0.3f, fill)
-                line.color = Retro.withAlpha(Retro.INK, 0.16f)
-                c.drawRoundRect(tile, s * 0.3f, s * 0.3f, line)
-                line.color = Retro.withAlpha(Retro.INK, 0.3f)
-                c.drawLine(tile.left + s * 0.3f, tile.top + d, tile.right - s * 0.3f, tile.top + d, line)
-                big.textSize = s * 0.4f
-                big.color = tone
-                c.drawText(Address.initials(t.url), tile.centerX(), tile.centerY() + big.textSize * 0.35f, big)
+                mark.draw(c, tile, s * 0.29f, t.icon?.takeIf { it.width >= 16 }, t.url)
                 if (r.width() > 90 * d) {
                     small.textSize = 12f * d
                     val site = TextUtils.ellipsize(Address.site(Address.host(t.url)), small, r.width() - 20 * d, TextUtils.TruncateAt.END)

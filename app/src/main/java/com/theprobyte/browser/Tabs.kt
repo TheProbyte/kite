@@ -142,7 +142,8 @@ object Tabs {
  * tab is opened again. Gone when the tab closes ([prune], as the tabs are written) and with Forget all.
  */
 object Shots {
-    private const val W = 72
+    /** A tab's picture is the page at this fraction of the screen's pixels: sharp on a big card, small to keep. */
+    const val SCALE = 2.5f
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val random = java.security.SecureRandom()
 
@@ -151,17 +152,17 @@ object Shots {
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "shots")
 
-    /** Keeps [bmp] as [t]'s soft picture. */
+    /** Keeps [bmp] as [t]'s picture for after a restart (as it is: no longer made small and soft). */
     fun keep(ctx: Context, t: Tab, bmp: Bitmap) {
         if (t.isPrivate || t.peek || t.blank || bmp.width < 2) return
-        val small = Bitmap.createScaledBitmap(bmp, W, (bmp.height * W / bmp.width).coerceAtLeast(1), true)
-        t.shot = small
+        t.shot = bmp
         val key = t.key
         Tabs.later {
             val d = dir(ctx).apply { mkdirs() }
             val tmp = File(d, "$key.tmp")
-            tmp.outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            tmp.renameTo(File(d, "$key.png"))
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 82, it) }
+            tmp.renameTo(File(d, "$key.webp"))
+            File(d, "$key.png").delete()
         }
     }
 
@@ -172,8 +173,10 @@ object Shots {
         val keys = want.map { it to it.key }
         Tabs.later {
             val got = keys.mapNotNull { (t, k) ->
-                val f = File(dir(ctx), "$k.png")
-                if (!f.exists()) null else android.graphics.BitmapFactory.decodeFile(f.path)?.let { t to it }
+                // Read at half the memory (no see-through parts to keep); an older, small one still shows until replaced.
+                val f = File(dir(ctx), "$k.webp").takeIf { it.exists() } ?: File(dir(ctx), "$k.png")
+                val o = android.graphics.BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+                if (!f.exists()) null else android.graphics.BitmapFactory.decodeFile(f.path, o)?.let { t to it }
             }
             if (got.isNotEmpty()) main.post { for ((t, b) in got) if (t.shot == null) t.shot = b; done() }
         }

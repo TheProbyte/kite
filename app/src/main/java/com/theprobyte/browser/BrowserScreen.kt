@@ -728,8 +728,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (t.blank || w == null || !w.isLaidOut || w.width == 0) { done(); return }
         val at = IntArray(2)
         w.getLocationInWindow(at)
-        val src = Rect(at[0], at[1], at[0] + w.width, at[1] + (w.height).coerceAtMost((w.width * 1.5f).toInt()))
-        val bmp = Bitmap.createBitmap((src.width() / 3).coerceAtLeast(1), (src.height() / 3).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        // The whole page as it shows (what's below the screen's foot isn't there to take), sharp enough for a big card.
+        val stageAt = IntArray(2)
+        stage.getLocationInWindow(stageAt)
+        val bottomEdge = minOf(at[1] + w.height, stageAt[1] + stage.height, height)
+        val src = Rect(at[0], maxOf(at[1], 0), at[0] + w.width, bottomEdge)
+        if (src.height() < 8) { done(); return }
+        val bmp = Bitmap.createBitmap((src.width() / Shots.SCALE).toInt().coerceAtLeast(1), (src.height() / Shots.SCALE).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
             PixelCopy.request(host.window, src, bmp, { ok -> if (ok == PixelCopy.SUCCESS) { t.thumb = bmp; Shots.keep(context, t, bmp) }; done() }, main)
         } catch (e: Exception) { done() }
