@@ -43,6 +43,8 @@ object DebugHooks {
     }
 
     private fun go(a: MainActivity, shot: String) {
+        // The biggest tab cards only for their own shot (the setting is kept between shots).
+        KiteApp.prefs(a).tabSize = if (shot == "tabs_big") 2 else 0
         when (shot) {
             "newtab" -> { tabs(3); browser(a) }
             "page" -> { tabs(0); browser(a) }
@@ -111,7 +113,7 @@ object DebugHooks {
                 val b = browser(a)
                 b.postDelayed({ b.openAddress("trail") }, 800)
             }
-            "tabs" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs() }, 2500) }
+            "tabs", "tabs_big" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs() }, 2500) }
             "favorites" -> { tabs(3); val b = browser(a); a.push(ListsScreen(a, b, ListsScreen.Kind.FAVORITES), slide = false) }
             "history" -> { tabs(3); val b = browser(a); a.push(ListsScreen(a, b, ListsScreen.Kind.HISTORY), slide = false) }
             "settings" -> { tabs(3); browser(a); a.push(SettingsScreen(a), slide = false) }
