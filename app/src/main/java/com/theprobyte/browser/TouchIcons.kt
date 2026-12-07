@@ -20,7 +20,8 @@ object TouchIcons {
     private val asked = HashSet<String>()
 
     fun fetch(iconUrl: String, pageUrl: String, done: (Bitmap) -> Unit) {
-        if (!iconUrl.startsWith("https://")) return
+        // Screenshots' made-up sites are drawn from words: nothing is ever fetched for them.
+        if (!iconUrl.startsWith("https://") || DemoPages.on) return
         val site = Address.site(Address.host(pageUrl))
         if (site.isEmpty() || Address.site(Address.host(iconUrl)) != site) return
         synchronized(asked) { if (!asked.add(iconUrl)) return }
