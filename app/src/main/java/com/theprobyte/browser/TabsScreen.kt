@@ -369,7 +369,8 @@ class TabRide(ctx: Context) : View(ctx) {
         val k = min(a, 1f)
         val w = bigW + (sideW - bigW) * k - if (a > 1f) (a - 1f) * 8 * d else 0f
         val h = bigH + (sideH - bigH) * k - if (a > 1f) (a - 1f) * 22 * d else 0f
-        val dx = step * a + 22 * d * max(0f, a - 1f) * a
+        // Beyond the cards beside the middle, the rest close up, so the next one out peeks in at the edge.
+        val dx = if (a <= 1f) step * a else step + 75 * d * (a - 1f)
         val cx = width / 2f + if (o < 0) -dx else dx
         val bottom = height - 10 * d - 22 * d * k
         val up = (1f - rise.value) * (60 * d + 30 * d * a)
