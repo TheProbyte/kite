@@ -115,6 +115,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         openK = k
         // The page behind goes soft and dim first, so the tabs never come in over its words.
         behind.alpha = (k * 1.7f).coerceIn(0f, 1f)
+        // The browser itself frosts too (the house's kept blurs, nothing blurred afresh), so it's soft all the way.
+        browser.frost = (k * 1.7f).coerceIn(0f, 1f)
         page.alpha = ((k - 0.3f) / 0.6f).coerceIn(0f, 1f)
         page.translationY = (1f - k) * 200 * d
         ride.spread = (0.45f + 0.55f * k).coerceIn(0f, 1.06f)
