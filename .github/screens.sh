@@ -36,7 +36,7 @@ snap() { timeout 30 "$A" exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; 
 shot() {
   alive "$1"
   wake
-  "$A" shell am start -n $P/.MainActivity --es shot "$1" > /dev/null
+  timeout 30 "$A" shell am start -n $P/.MainActivity --es shot "$1" > /dev/null
   # 6 s: a page takes its tab's picture a moment after it loads, and a screenshot taken at the same moment
   # stopped the emulator (three runs in a row at 4 s, never at 6).
   sleep "${2:-6}"
@@ -53,7 +53,7 @@ crashes() {
   cat "$OUT/crashes.txt"
   grep -E "Total frames rendered|Janky frames|percentile" "$OUT/frames.txt" | head -8
 }
-start() { wake; "$A" shell am start -n $P/.MainActivity --es shot "$1" > /dev/null; sleep "${2:-3}"; }
+start() { wake; timeout 30 "$A" shell am start -n $P/.MainActivity --es shot "$1" > /dev/null; sleep "${2:-3}"; }
 
 # A page pulled down with a real swipe (everything lower, nearer the thumb).
 low_shot() {
