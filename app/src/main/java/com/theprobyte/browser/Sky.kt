@@ -148,9 +148,9 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
         val clouded = (1f - dark) + dark * grey * 0.7f
         if (clouded > 0f) drift(c, t, a * clouded, many, Retro.INK, 0.045f + 0.035f * grey, 0.2f + 0.12f * grey)
         when (w) {
-            Outside.Kind.DRIZZLE -> rain(c, t, a, 34, 8 * d, 300 * d, 0.16f)
-            Outside.Kind.RAIN -> rain(c, t, a, 60, 15 * d, 620 * d, 0.2f)
-            Outside.Kind.STORM -> rain(c, t, a, 84, 20 * d, 780 * d, 0.24f)
+            Outside.Kind.DRIZZLE -> rain(c, t, a, 40, 9 * d, 300 * d, 0.26f)
+            Outside.Kind.RAIN -> rain(c, t, a, 70, 16 * d, 620 * d, 0.34f)
+            Outside.Kind.STORM -> rain(c, t, a, 96, 21 * d, 780 * d, 0.4f)
             Outside.Kind.SNOW -> snow(c, t, a, 54)
             Outside.Kind.FOG -> fog(c, t, a)
             else -> {}
@@ -183,8 +183,8 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
             val sp = (22f + 26f * hash(i, 32)) * d
             val y = (t * sp + hash(i, 33) * reach) % reach
             val x = hash(i, 31) * width + 12 * d * sin(t * (0.5f + 0.5f * hash(i, 34)) + i)
-            dot.color = Retro.withAlpha(Color.WHITE, a * 0.55f * (1f - y / reach) * (0.5f + 0.5f * hash(i, 35)))
-            c.drawCircle(x, y, (1.2f + 1.6f * hash(i, 36)) * d, dot)
+            dot.color = Retro.withAlpha(Color.WHITE, a * 0.85f * (1f - 0.7f * y / reach) * (0.55f + 0.45f * hash(i, 35)))
+            c.drawCircle(x, y, (1.6f + 1.8f * hash(i, 36)) * d, dot)
         }
     }
 
