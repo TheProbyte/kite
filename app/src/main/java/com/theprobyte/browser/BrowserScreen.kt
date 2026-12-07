@@ -404,7 +404,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         Tabs.save(context)
         // The page's own colour (its theme-color) under the status bar.
         t.web?.evaluateJavascript("(function(){var m=document.querySelector('meta[name=\"theme-color\"]');return m?m.content:'';})()") { v ->
-            val c = try { Color.parseColor(v.trim('"').trim()) } catch (e: Exception) { 0 }
+            val read = try { Color.parseColor(v.trim('"').trim()) } catch (e: Exception) { 0 }
+            // A light colour over a page drawn dark (Settings › Pages › Dark pages) would be a pale band: none then.
+            val c = if (read != 0 && prefs.darkPages && Color.luminance(read) > 0.5f) 0 else read
             t.tint = c
             if (t === Tabs.now) { strip.setBackgroundColor(if (c != 0) c else Color.TRANSPARENT); lightBars(c) }
         }
@@ -594,6 +596,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** For screenshots: the menu and the address's menu, as if pressed. */
     fun demoMenu() = menu()
     fun demoLinkMenu() = linkMenu()
+    fun demoTabs() = openTabs()
 
     // ---- The menu ----
 
