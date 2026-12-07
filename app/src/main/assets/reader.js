@@ -21,7 +21,9 @@
   var art = best.closest('article');
   if (art && words(art).length < words(best).length * 3) best = art;
 
-  var title = meta('meta[property="og:title"]') || document.title || '';
+  // The article's own heading reads best; the tab's title often carries the site's name too.
+  var h1 = best.querySelector('h1') || (best.parentElement && best.parentElement.querySelector('h1')) || document.querySelector('article h1, main h1');
+  var title = (h1 && words(h1)) || meta('meta[property="og:title"]') || document.title || '';
   var out = [], total = 0;
   var all = best.querySelectorAll('h1,h2,h3,h4,p,blockquote,li,pre,img,figcaption');
   for (var j = 0; j < all.length && out.length < 900; j++) {

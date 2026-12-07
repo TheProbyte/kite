@@ -866,7 +866,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             if (hasNotes()) rows.add(MenuPop.Row("Send to Notes", Glyphs.G.NOTE) { sendToNotes(t) })
             rows.add(MenuPop.Row("Save as PDF", Glyphs.G.DOWNLOAD) { savePdf(t) })
         }
-        rows.add(MenuPop.Row("Forget everything", Glyphs.G.TRASH, color = Retro.BRICK, holdMs = 1200L, gap = true) { forgetEverything() })
+        rows.add(MenuPop.Row("Forget all", Glyphs.G.TRASH, color = Retro.BRICK, holdMs = 1200L, gap = true) { forgetEverything() })
         val head = if (page) {
             val secure = Address.secure(t.url)
             Facts.view(context, Address.host(t.url).ifEmpty { t.name },

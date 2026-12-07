@@ -91,7 +91,7 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
         }
         val prefs = KiteApp.prefs(context)
         val n = prefs.blockedAll
-        sub.text = if (n > 0) "${"%,d".format(n)} tracker${if (n == 1L) "" else "s"} kept away so far" else "Trackers are kept away as you go"
+        sub.text = if (Tabs.now?.isPrivate == true) "Private: kept out of history, and its sites forgotten once it closes" else if (n > 0) "${"%,d".format(n)} tracker${if (n == 1L) "" else "s"} kept away so far" else "Trackers are kept away as you go"
         (search.tag as? android.widget.TextView)?.text = "Search ${Engines.at(prefs.engine).name} or type an address"
         sayCarry()
         val favs = Store.favorites ?: emptyList()
