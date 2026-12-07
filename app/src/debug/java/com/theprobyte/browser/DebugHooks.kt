@@ -16,6 +16,8 @@ object DebugHooks {
         Ease.simple = true
         KiteApp.prefs(a).autoCheckUpdates = false
         DemoPages.on = true
+        // Shots catch the dock up; page_reading melts it on purpose.
+        BrowserScreen.meltAfterMs = 600_000L
         if (shot == "first") { Tabs.useDemo(listOf(Tabs.make()), 0); browser(a); return }
         Store.useDemo()
         KiteApp.prefs(a).blockedAll = 1284L
@@ -44,6 +46,7 @@ object DebugHooks {
             "newtab" -> { tabs(3); browser(a) }
             "page" -> { tabs(0); browser(a) }
             "page_dark" -> { tabs(2); browser(a) }
+            "page_reading" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500) }
             "menu" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMenu() }, 2500) }
             "link_menu" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoLinkMenu() }, 2500) }
             "address" -> { tabs(0); val b = browser(a); b.postDelayed({ b.openAddress() }, 1500) }
