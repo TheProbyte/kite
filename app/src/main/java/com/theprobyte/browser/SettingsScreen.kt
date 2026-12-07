@@ -51,6 +51,7 @@ object SettingsIndex {
         Entry(SettingsPage.LOOK, "font", "Title font", "font typeface serif retro grotesk mono thin titles"),
         Entry(SettingsPage.LOOK, "tabsize", "Tab cards", "tabs size bigger larger cards carousel big small"),
         Entry(SettingsPage.LOOK, "cardstyle", "Card style", "tabs cards frosted sharp tinted colour color edge glass"),
+        Entry(SettingsPage.LOOK, "pagecolor", "Page's colour", "dock colour color theme tint page site bar"),
         Entry(SettingsPage.LOOK, "black", "Pure black", "black dark amoled oled background"),
         Entry(SettingsPage.LOOK, "frost", "Frosted dock", "frosted glass blur dock bottom bar"),
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz"),
@@ -399,6 +400,8 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
             prefs.cardStyle = i; CardArt.style = i
         })))
         list.addView(note("How a tab's card is edged: frosted glass, a plain line, or the site's own colour."), Ui.lp())
+        group(keep("pagecolor", Ui.row(context, "Page's colour", "The dock and the fade at the foot take on the colour a site gives itself",
+            Toggle(context, prefs.pageColor) { v -> prefs.pageColor = v; host.home()?.pageColor() })))
         group(keep("tabsize", padded(Ui.pillsRow(context, "Tab cards", listOf("Small", "Big", "Biggest"), prefs.tabSize.coerceIn(0, 2)) { i -> prefs.tabSize = i })))
         list.addView(note("How big the tabs are when you swipe up for them. Bigger, the ones beside the middle one run off the screen's edges."), Ui.lp())
         group(

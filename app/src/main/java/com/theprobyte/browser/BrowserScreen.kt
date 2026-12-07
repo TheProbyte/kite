@@ -673,6 +673,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }
         topFade.tone = t.tint
         lightBars(t.tint)
+        pageColor(t)
         fitStage()
         sayTab()
         // Hidden, the dock stays hidden on another tab too (until the line is tapped); up, it melts in a while.
@@ -946,13 +947,20 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             // A light colour over a page drawn dark (Settings › Pages › Dark pages) would be a pale band: none then.
             val c = if (read != 0 && prefs.darkPages && Color.luminance(read) > 0.5f) 0 else read
             t.tint = c
-            if (t === Tabs.now) { topFade.tone = c; lightBars(c) }
+            if (t === Tabs.now) { topFade.tone = c; lightBars(c); pageColor(t) }
         }
     }
     override fun titled(t: Tab) { if (t === Tabs.now) sayTab() }
     override fun iconed(t: Tab) {}
     override fun blockedMore(t: Tab) {
         prefs.blockedAll = prefs.blockedAll + 1
+    }
+
+    /** With Settings › Look › Page's colour: the dock's glass and the line's fade in the page's own colour. */
+    fun pageColor(t: Tab? = Tabs.now) {
+        val tone = if (prefs.pageColor && t != null && !t.blank) Retro.pageTone(t.tint) else 0
+        (dock.background as? Glass)?.fill = Retro.withAlpha(if (tone != 0) tone else Retro.SHEET, 0.96f)
+        line.tone = tone
     }
 
     /** Dark icons over a light page colour, light ones otherwise. */

@@ -433,6 +433,9 @@ class ReadLine(ctx: Context) : View(ctx) {
     /** The navigation bar under it (the fade is deepest there, and its words stay above). */
     var inset = 0
         set(v) { if (field != v) { field = v; fadeFor = -1; invalidate() } }
+    /** The page's colour to fade into (Settings › Look › Page's colour), or 0 for the house background. */
+    var tone = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
     /** How clearly it shows: nothing while the dock is up over it, all of it once the dock has melted. */
     var lit = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -500,9 +503,10 @@ class ReadLine(ctx: Context) : View(ctx) {
         val foot = h - inset
         // The fade: clear at the top, deepening to the house background by the words and over the navigation bar,
         // where the page still shows faintly through it (no edge anywhere). It's there under a dock that's up too.
-        if (fadeFor != height || fadeTone != Retro.BG) {
-            fadeFor = height; fadeTone = Retro.BG
-            val bg = Retro.BG
+        val want = if (tone != 0) tone else Retro.BG
+        if (fadeFor != height || fadeTone != want) {
+            fadeFor = height; fadeTone = want
+            val bg = want
             val s = (foot / h).coerceIn(0.05f, 1f)
             fadePaint.shader = LinearGradient(0f, 0f, 0f, h,
                 intArrayOf(Retro.withAlpha(bg, 0f), Retro.withAlpha(bg, 0.22f), Retro.withAlpha(bg, 0.6f), Retro.withAlpha(bg, 0.8f), Retro.withAlpha(bg, 0.86f)),

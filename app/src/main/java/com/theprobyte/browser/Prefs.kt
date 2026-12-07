@@ -117,6 +117,10 @@ class Prefs(ctx: Context) {
     var cardStyle: Int
         get() = int("cardStyle", 0)
         set(v) = put("cardStyle", v)
+    /** The dock and the line at the foot take on the page's own colour (its theme-color). */
+    var pageColor: Boolean
+        get() = bool("pageColor", false)
+        set(v) = put("pageColor", v)
 
     /** Things scroll under a frosted dock (on), or a plain one (off, a little lighter to draw). */
     var frostedDock: Boolean

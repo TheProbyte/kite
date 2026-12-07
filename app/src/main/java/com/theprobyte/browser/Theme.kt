@@ -110,6 +110,22 @@ object Retro {
         return (color and 0x00FFFFFF) or (a shl 24)
     }
 
+    /**
+     * A page's own colour made into glass Kite's light words still read on: as much of it as stays dark enough
+     * (a deep blue nearly whole, white only as a grey-blue hint), or 0 for none.
+     */
+    fun pageTone(c: Int): Int {
+        if (c == 0) return 0
+        val solid = c or (0xff shl 24)
+        var k = 0.9f
+        while (k > 0.2f) {
+            val t = blend(BG, solid, k)
+            if (Color.luminance(t) <= 0.16f) return t
+            k -= 0.1f
+        }
+        return blend(BG, solid, 0.2f)
+    }
+
     fun blend(from: Int, to: Int, t: Float): Int {
         val k = t.coerceIn(0f, 1f)
         val r = (Color.red(from) + (Color.red(to) - Color.red(from)) * k).toInt()
@@ -352,7 +368,7 @@ class Glass(var radius: Float, private val density: Float, fill: Int? = null, pr
     override val touch = TouchLight()
     enum class Depth { WELL, PANEL, FLOAT }
 
-    private val fixedFill: Int? = fill
+    private var fixedFill: Int? = fill
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fill ?: when (depth) {
             Depth.WELL -> Retro.withAlpha(Color.BLACK, 0.30f)
@@ -383,7 +399,7 @@ class Glass(var radius: Float, private val density: Float, fill: Int? = null, pr
     var flatBottom = false
     var fill: Int
         get() = bg.color
-        set(v) { bg.color = v; invalidateSelf() }
+        set(v) { bg.color = v; if (fixedFill != null) fixedFill = v; invalidateSelf() }
     /** A plain edge colour of its own (an accent, or 0 for none), instead of the light. */
     var rimColor: Int
         get() = fixedRim ?: rim.color
