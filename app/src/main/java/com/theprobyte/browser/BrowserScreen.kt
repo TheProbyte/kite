@@ -44,6 +44,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         var meltAfterMs = 3500L
         /** The dock's "Show tabs" for TalkBack, in place of the swipe up. */
         private const val SHOW_TABS = 0x4b17e
+        /** Notes' extra for words sent as a quote (the rest of the text is the link). */
+        private const val QUOTE = "com.theprobyte.notes.extra.QUOTE"
     }
 
     private val d = resources.displayMetrics.density
@@ -684,6 +686,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         w.pullable = prefs.pullReload
         w.onPull = { px -> if (w === shownWeb) pulling(px) }
         w.onLetGo = { px -> if (w === shownWeb) letGo(px, w) }
+        if (hasNotes()) w.onQuote = { words -> quoteToNotes(t, words) }
         w.setOnScrollChangeListener { _, _, y, _, oy -> if (w === shownWeb) scrolledBy(y, y - oy) }
         w.setOnLongClickListener { held(w) }
         t.web = w
@@ -1399,6 +1402,20 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val i = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage("com.theprobyte.notes")
             .putExtra(Intent.EXTRA_SUBJECT, t.name)
             .putExtra(Intent.EXTRA_TEXT, t.url)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { host.startActivity(i) } catch (e: Exception) { host.note("Notes couldn't take it") }
+    }
+
+    /**
+     * Words picked on the page into a new note: a quote, with the page's link under it (titled as the page). Notes
+     * reads [QUOTE] to make it a quote; an older Notes still gets the words and the link.
+     */
+    private fun quoteToNotes(t: Tab, words: String) {
+        if (words.isEmpty()) { host.note("Couldn't read those words"); return }
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage("com.theprobyte.notes")
+            .putExtra(Intent.EXTRA_SUBJECT, t.name)
+            .putExtra(Intent.EXTRA_TEXT, "$words\n\n${t.url}")
+            .putExtra(QUOTE, words)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try { host.startActivity(i) } catch (e: Exception) { host.note("Notes couldn't take it") }
     }

@@ -50,6 +50,37 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
     private var pulled = 0f
     private var lastY = 0f
     private var touching = false
+    /** Set while Notes is on the phone: words picked on the page get Send to Notes in their menu. */
+    var onQuote: ((String) -> Unit)? = null
+
+    // The page's own menu for picked words (Copy, Share, Select all…), with Send to Notes added.
+    override fun startActionMode(callback: android.view.ActionMode.Callback?, type: Int): android.view.ActionMode? {
+        val inner = callback as? android.view.ActionMode.Callback2
+        if (inner == null || type != android.view.ActionMode.TYPE_FLOATING || onQuote == null) return super.startActionMode(callback, type)
+        return super.startActionMode(Quoting(inner), type)
+    }
+
+    private inner class Quoting(private val inner: android.view.ActionMode.Callback2) : android.view.ActionMode.Callback2() {
+        override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
+            val ok = inner.onCreateActionMode(mode, menu)
+            if (onQuote != null && menu.findItem(QUOTE) == null) menu.add(android.view.Menu.NONE, QUOTE, 2, "Send to Notes")
+            return ok
+        }
+        override fun onPrepareActionMode(mode: android.view.ActionMode, menu: android.view.Menu) = inner.onPrepareActionMode(mode, menu)
+        override fun onActionItemClicked(mode: android.view.ActionMode, item: android.view.MenuItem): Boolean {
+            if (item.itemId != QUOTE) return inner.onActionItemClicked(mode, item)
+            evaluateJavascript("(function(){var s=window.getSelection();return s?s.toString():''})()") { r ->
+                val words = try { org.json.JSONArray("[$r]").optString(0) } catch (e: Exception) { "" }
+                onQuote?.invoke(words.trim())
+            }
+            mode.finish()
+            return true
+        }
+        override fun onDestroyActionMode(mode: android.view.ActionMode) = inner.onDestroyActionMode(mode)
+        override fun onGetContentRect(mode: android.view.ActionMode, view: View, out: android.graphics.Rect) = inner.onGetContentRect(mode, view, out)
+    }
+
+    private companion object { const val QUOTE = 0x4b17f }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
