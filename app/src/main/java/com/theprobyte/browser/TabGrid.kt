@@ -25,7 +25,8 @@ import kotlin.math.min
  * Every tab at once, two across, big enough to know each by its page, on one canvas. It comes out of the carousel
  * as if zooming out from the middle card ([g]: 0, still the carousel's card where it was; 1, the grid), the newest
  * nearest the thumb. Scroll it, tap a card to go to it, swipe one sideways to close it (the pill brings it back);
- * the cards after it slide up into its place.
+ * the cards after it slide up into its place. Hold a card and it lifts: drag it to put it somewhere else (the rest
+ * make room as it goes, and the page scrolls at the ends), or let go where it is for its menu.
  */
 @SuppressLint("ViewConstructor")
 class TabGrid(ctx: Context) : View(ctx) {
@@ -33,6 +34,10 @@ class TabGrid(ctx: Context) : View(ctx) {
     var onOpen: (Tab, RectF) -> Unit = { _, _ -> }
     var onClose: (Tab) -> Unit = {}
     var onPile: () -> Unit = {}
+    /** The tabs in the order they were dragged into. */
+    var onReorder: (List<Tab>) -> Unit = {}
+    /** A card held and let go without moving: its menu, by the card at the rect given. */
+    var onHold: (Tab, RectF) -> Unit = { _, _ -> }
     /** How far out it has zoomed: 0, the carousel's middle card; 1, the grid. */
     var g = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -45,7 +50,7 @@ class TabGrid(ctx: Context) : View(ctx) {
     /** "12 tabs", over the cards. */
     var title = ""
 
-    private var items: List<Tab?> = emptyList()
+    private var items: MutableList<Tab?> = ArrayList()
     private var names = ArrayList<CharSequence>()
     private var pileCount = 0
     private var center = 0
@@ -124,7 +129,7 @@ class TabGrid(ctx: Context) : View(ctx) {
             for (i in items.indices) { val r = RectF(); slot(i, r); glideFrom[items[i] ?: PILE] = r }
             glide.snap(0f); glide.to(1f)
         }
-        items = list
+        items = ArrayList(list)
         center = at.coerceIn(0, max(0, list.size - 1))
         pileCount = pile
         names.clear()
@@ -181,7 +186,13 @@ class TabGrid(ctx: Context) : View(ctx) {
             scroll = scroll.coerceIn(0f, maxScroll)
         }
         val dt = clock.dt()
-        var moving = glide.step(dt, clock.nowMs) or swipe.step(dt, clock.nowMs) or back.step(dt, clock.nowMs)
+        var moving = glide.step(dt, clock.nowMs) or swipe.step(dt, clock.nowMs) or back.step(dt, clock.nowMs) or lift.step(dt, clock.nowMs)
+        if (dragTab != null && edgeV != 0f) {
+            // Held near the top or the foot: the page scrolls on under the card.
+            val was = scroll
+            scroll = (scroll + edgeV * dt).coerceIn(0f, maxScroll)
+            if (scroll != was) { dragOver(); moving = true }
+        }
         if (backing) { scroll = back.value; if (!moving) backing = false }
         if (flingV != 0f) {
             scroll += flingV * dt
@@ -221,7 +232,7 @@ class TabGrid(ctx: Context) : View(ctx) {
             if (r.bottom < -40 * d || r.top > height) continue
             var a = if (mine) 1f else others
             val t = items[i]
-            if (t != null && t === hidden) continue
+            if (t != null && (t === hidden || t === dragTab)) continue
             if (t != null && t === swipeTab) {
                 r.offset(swipe.value, 0f)
                 a *= (1f - abs(swipe.value) / (width * 0.75f)).coerceIn(0f, 1f)
@@ -234,6 +245,16 @@ class TabGrid(ctx: Context) : View(ctx) {
                 val n = cut.getOrNull(i) ?: continue
                 c.drawText(n, 0, n.length, r.left + 4 * d, r.bottom + 19 * d, label)
             }
+        }
+        dragTab?.let { t ->
+            // The lifted card, over the rest, under the finger.
+            val k = 1f + 0.06f * lift.value
+            val l = dragX - grabX; val tp = dragY - grabY
+            r.set(l, tp, l + cw, tp + ch)
+            c.save()
+            c.scale(k, k, r.centerX(), r.centerY())
+            card(c, t, r, 1f)
+            c.restore()
         }
         if (faded) {
             c.drawRect(0f, 0f, width.toFloat(), topInset + 6 * d, topFade)
@@ -285,6 +306,72 @@ class TabGrid(ctx: Context) : View(ctx) {
     private var mode = 0 // 0 undecided, 1 scrolling, 2 swiping a card aside
     private var downOn = -1
     private var vt: VelocityTracker? = null
+    // ---- Holding a card to move it ----
+    private var dragTab: Tab? = null
+    private var dragX = 0f
+    private var dragY = 0f
+    private var grabX = 0f
+    private var grabY = 0f
+    private var dragged = false
+    private var edgeV = 0f
+    private val lift = Motion.settle(0f)
+    private val holdRun = Runnable { startDrag() }
+
+    private fun startDrag() {
+        val t = items.getOrNull(downOn) ?: return
+        if (mode != 0 || g < 1f) return
+        mode = 3
+        rectOf(downOn, r)
+        dragTab = t
+        dragged = false
+        grabX = dragX - r.left; grabY = dragY - r.top
+        lift.snap(0f); lift.to(1f)
+        Buzz.buzz(this, Buzz.Kind.LONG)
+        parent?.requestDisallowInterceptTouchEvent(true)
+        postInvalidateOnAnimation()
+    }
+
+    /** Where each card is on the grid now (before scrolling), gliding or not: what a change glides from. */
+    private fun keepWhereTheyAre() {
+        val now = IdentityHashMap<Any, RectF>()
+        for (i in items.indices) { val q = RectF(); rectOf(i, q); q.offset(0f, scroll); now[items[i] ?: PILE] = q }
+        glideFrom.clear(); glideFrom.putAll(now)
+        glide.snap(0f); glide.to(1f)
+    }
+
+    /** The lifted card over another's place: it takes that place, and the cards between move over. */
+    private fun dragOver() {
+        val t = dragTab ?: return
+        val from = items.indexOf(t)
+        val y = dragY - grabY + ch / 2 + scroll - top0 - headH
+        val row = (y / (ch + nameH + rowGap)).toInt()
+        val col = if (dragX < side + cw + across / 2) 0 else 1
+        if (y < 0f) return
+        val to = (row * 2 + col).coerceIn(0, items.size - 1)
+        if (to == from || items[to] == null) return
+        keepWhereTheyAre()
+        items.removeAt(from)
+        items.add(to, t)
+        names.clear()
+        for (x in items) names.add(x?.name ?: "Last week's tabs")
+        namesFor = -1f
+        dragged = true
+        Buzz.buzz(this, Buzz.Kind.SOFT)
+    }
+
+    private fun drop(up: Boolean) {
+        val t = dragTab ?: return
+        removeCallbacks(holdRun)
+        keepWhereTheyAre()
+        // It settles into its place from under the finger.
+        glideFrom[t] = RectF(dragX - grabX, dragY - grabY + scroll, dragX - grabX + cw, dragY - grabY + ch + scroll)
+        dragTab = null
+        edgeV = 0f
+        lift.to(0f)
+        postInvalidateOnAnimation()
+        if (dragged) onReorder(items.filterNotNull())
+        else if (up) { val i = items.indexOf(t); if (i >= 0) { slot(i, r); r.offset(0f, -scroll); onHold(t, RectF(r)) } }
+    }
 
     private fun hit(x: Float, y: Float): Int {
         for (i in items.indices) { rectOf(i, r); if (r.contains(x, y)) return i }
@@ -300,12 +387,27 @@ class TabGrid(ctx: Context) : View(ctx) {
                 x0 = e.x; y0 = e.y; lastY = e.y; mode = 0
                 flingV = 0f; backing = false
                 downOn = hit(e.x, e.y)
+                dragX = e.x; dragY = e.y
+                if (downOn >= 0 && items[downOn] != null) postDelayed(holdRun, Motion.HOLD_MS)
                 vt?.recycle(); vt = VelocityTracker.obtain(); vt?.addMovement(e)
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
             MotionEvent.ACTION_MOVE -> {
                 vt?.addMovement(e)
                 val dx = e.x - x0; val dy = e.y - y0
+                if (mode == 3) {
+                    dragX = e.x; dragY = e.y
+                    val bottom = (if (foot > 0f) foot else height.toFloat())
+                    edgeV = when {
+                        e.y < topInset + 70 * d -> -900 * d * ((topInset + 70 * d - e.y) / (70 * d)).coerceIn(0f, 1f)
+                        e.y > bottom - 70 * d -> 900 * d * ((e.y - bottom + 70 * d) / (70 * d)).coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                    dragOver()
+                    invalidate()
+                    return true
+                }
+                if (mode == 0 && (abs(dx) > slop || abs(dy) > slop)) removeCallbacks(holdRun)
                 if (mode == 0) {
                     if (abs(dy) > slop && abs(dy) > abs(dx)) { mode = 1; lastY = e.y }
                     else if (abs(dx) > slop && abs(dx) > abs(dy) * 1.2f && downOn >= 0 && items[downOn] != null && swipeTab == null) {
@@ -325,6 +427,8 @@ class TabGrid(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(holdRun)
+                if (mode == 3) { drop(e.actionMasked == MotionEvent.ACTION_UP); mode = 0; vt?.recycle(); vt = null; return true }
                 vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
                 val vx = vt?.xVelocity ?: 0f
                 val vy = vt?.yVelocity ?: 0f
