@@ -1,0 +1,699 @@
+package com.theprobyte.browser
+
+import android.Manifest
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import kotlin.math.abs
+
+/**
+ * The browser: the tab's page fills the screen under the status bar, and everything you press is in the dock
+ * at the bottom: back, the address pill (tap to type, slide for the next tab, hold for the link), the tabs and
+ * the menu. Reading down a page the dock slips away; going up brings it back. A tab with no page shows the
+ * new tab page ([NewTabPage]): its sky, your favorites, and search near the thumb.
+ */
+class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
+    private val d = resources.displayMetrics.density
+    private val prefs = KiteApp.prefs(context)
+    private val main = Handler(Looper.getMainLooper())
+
+    /** The page's own colour under the status bar (its theme-color), or the screen's. */
+    private val strip = View(context)
+    private val stage = FrameLayout(context)
+    val newTab = NewTabPage(context, this)
+    private val dock = Ui.vbox(context)
+    private val bar = Ui.hbox(context)
+    private val backButton = RoundButton(context, Glyphs.G.BACK) { goBack() }
+    val pill = AddressPill(context, onOpen = { openAddress() }, onReload = { reloadOrStop() }, onSwipe = { step(it) }, onHold = { linkMenu() })
+    private val tabsButton = TabCount(context) { openTabs() }
+    private val menuButton = RoundButton(context, Glyphs.G.MORE) { menu() }
+    // Find on the page: the dock's row turns into this while it's open.
+    private val findRow = Ui.hbox(context)
+    private val findField = Ui.input(context, "Find on this page")
+    private val findCount = Ui.text(context, "", 13f, Fonts.body, Retro.DIM).apply { fontFeatureSettings = "tnum" }
+    /** A video playing full screen, over everything. */
+    private val full = FrameLayout(context)
+    private var fullCb: WebChromeClient.CustomViewCallback? = null
+    /** Where a held link or picture was, for its menu to open from. */
+    private val spot = View(context)
+    private var touchX = 0f
+    private var touchY = 0f
+
+    private var top = 0
+    private var bottom = 0
+    private var shownWeb: WebView? = null
+
+    // The dock slipping away while you read (above init: show() moves it).
+    private var dockShown = true
+    private var dockRun: Motion.Runner? = null
+    private val dockSpring = Motion.follow(0f)
+    private var scrolled = 0
+
+    init {
+        Trackers.load(context)
+        Store.start(context)
+        Tabs.restore(context)
+        background = Backdrop()
+        addView(stage, LayoutParams(Ui.MATCH, Ui.MATCH))
+        addView(strip, LayoutParams(Ui.MATCH, 0))
+        addView(spot, LayoutParams(1, 1))
+
+        // The dock: glass from edge to edge, its row above the navigation bar.
+        dock.background = Glass(26 * d, d, Retro.withAlpha(Retro.SHEET, 0.96f), Glass.Depth.PANEL)
+        dock.setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
+        dock.isClickable = true
+        backButton.size = 48
+        menuButton.size = 48
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.addView(backButton)
+        bar.addView(pill, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
+        bar.addView(tabsButton)
+        bar.addView(menuButton, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
+        dock.addView(bar, Ui.lp())
+        buildFind()
+        dock.addView(findRow, Ui.lp())
+        findRow.visibility = View.GONE
+        addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
+
+        full.setBackgroundColor(Color.BLACK)
+        full.visibility = View.GONE
+        addView(full, LayoutParams(Ui.MATCH, Ui.MATCH))
+
+        Store.listen { if (Tabs.now?.blank == true) newTab.refresh() }
+        show(Tabs.now, animate = false)
+    }
+
+    override val way: Way get() = Way.FADE
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { touchX = e.x; touchY = e.y }
+        return super.dispatchTouchEvent(e)
+    }
+
+    // ---- Bars and the keyboard ----
+
+    override fun bars(l: Int, t: Int, r: Int, b: Int) {
+        top = t
+        val ime = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        val typingInPage = ime && shownWeb?.hasFocus() == true
+        bottom = b
+        (strip.layoutParams as LayoutParams).let { if (it.height != t) { it.height = t; strip.layoutParams = it } }
+        (stage.layoutParams as LayoutParams).let {
+            if (it.topMargin != t || it.bottomMargin != b || it.leftMargin != l || it.rightMargin != r) {
+                it.topMargin = t; it.bottomMargin = b; it.leftMargin = l; it.rightMargin = r; stage.layoutParams = it
+            }
+        }
+        (dock.layoutParams as LayoutParams).let { if (it.bottomMargin != b + (6 * d).toInt()) { it.bottomMargin = b + (6 * d).toInt(); dock.layoutParams = it } }
+        newTab.inset(t, dockRoom())
+        // Typing into the page: the dock steps aside so the field shows over the keyboard.
+        if (typingInPage) hideDock() else if (!ime) showDock()
+        for (i in 0 until childCount) (getChildAt(i) as? Sheet)?.bars(b)
+    }
+
+    private fun dockRoom() = (80 * d).toInt()
+
+    override fun dockHeight(): Int = if (dockShown) dock.height + (6 * d).toInt() else 0
+
+    // ---- The dock slipping away while you read ----
+
+
+    private fun hideDock() {
+        if (!dockShown || !prefs.hideDock && rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true) return
+        if (findRow.visibility == View.VISIBLE) return
+        dockShown = false
+        moveDock(1f)
+    }
+
+    private fun showDock() {
+        if (dockShown) return
+        dockShown = true
+        moveDock(0f)
+    }
+
+    private fun moveDock(to: Float) {
+        dockRun?.cancel()
+        dockSpring.snap(dock.translationY / (dock.height + bottom + 12 * d).coerceAtLeast(1f))
+        dockSpring.to(to)
+        dockRun = Motion.run(dock, dockSpring, { k -> dock.translationY = k * (dock.height + bottom + 12 * d) })
+    }
+
+    private fun scrolledBy(y: Int, dy: Int) {
+        if (y <= 0) { scrolled = 0; showDock(); return }
+        if ((dy > 0) != (scrolled > 0)) scrolled = 0
+        scrolled += dy
+        if (scrolled > 28 * d && y > 60 * d) hideDock()
+        else if (scrolled < -28 * d) showDock()
+    }
+
+    // ---- Tabs ----
+
+    /** Shows [t]: its page (made the first time), or the new tab page. */
+    fun show(t: Tab?, animate: Boolean = true, from: Int = 0) {
+        t ?: return
+        val old = shownWeb
+        val web = if (t.blank) null else (t.web ?: makeWeb(t))
+        if (old !== web) {
+            old?.let { it.onPause(); stage.removeView(it) }
+            if (web != null) {
+                (web.parent as? android.view.ViewGroup)?.removeView(web)
+                stage.addView(web, 0, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+                web.onResume()
+                Web.apply(web, t, prefs)
+            }
+            shownWeb = web
+        }
+        if (t.blank) {
+            if (newTab.parent == null) stage.addView(newTab, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+            newTab.visibility = View.VISIBLE
+            newTab.refresh()
+        } else if (newTab.parent != null) stage.removeView(newTab)
+        if (animate && from != 0 && Motion.on) {
+            val s = Motion.follow(1f)
+            s.to(0f)
+            Motion.run(stage, s, { k -> stage.translationX = from * 40 * d * k; stage.alpha = 1f - 0.6f * abs(k) })
+        }
+        strip.setBackgroundColor(if (t.tint != 0) t.tint else Color.TRANSPARENT)
+        lightBars(t.tint)
+        sayTab()
+        showDock()
+        Tabs.save(context)
+    }
+
+    private fun makeWeb(t: Tab, loadNow: Boolean = true): WebView {
+        val w = Web.make(context, t, this)
+        w.setOnScrollChangeListener { _, _, y, _, oy -> if (w === shownWeb) scrolledBy(y, y - oy) }
+        w.setOnLongClickListener { held(w) }
+        t.web = w
+        if (loadNow && t.url.isNotEmpty()) load(t, t.url)
+        return w
+    }
+
+    /** The pill, back and the count say how the tab is now. */
+    private fun sayTab() {
+        val t = Tabs.now
+        pill.set(t)
+        tabsButton.count = Tabs.all.size
+        backButton.alpha = if (t != null && (t.web?.canGoBack() == true || t.opener != 0L)) 1f else 0.45f
+    }
+
+    /** Opens [url] in the tab showing (or [t]). */
+    fun load(t: Tab, url: String) {
+        if (t.blank && t.web == null) {
+            t.url = url
+            show(t)
+            return
+        }
+        t.url = url
+        t.progress = 5
+        val w = t.web ?: return show(t)
+        val demo = DemoPages.html(url)
+        if (demo != null) w.loadDataWithBaseURL(url, demo, "text/html", "utf-8", url) else w.loadUrl(url)
+        if (t === Tabs.now) sayTab()
+    }
+
+    fun go(url: String) { Tabs.now?.let { load(it, url) } }
+
+    /** A link or search from another app: in the new tab you're on, or a new tab after it. */
+    fun openOutside(url: String) {
+        val t = Tabs.now
+        if (t != null && t.blank) load(t, url) else newTab(url)
+    }
+
+    /** Kite going to the background: the page rests, and what changed is kept. */
+    fun paused() {
+        shownWeb?.onPause()
+        Tabs.save(context)
+        CookieManager.getInstance().flush()
+    }
+
+    /** Cookies and site data were cleared: what pages kept in memory goes too. */
+    fun clearCaches() {
+        for (t in Tabs.all) t.web?.clearCache(true)
+        shownWeb?.reload()
+    }
+
+    fun resumed() {
+        shownWeb?.onResume()
+    }
+
+    /** A new tab, after the one showing; [url] empty for the new tab page. */
+    fun newTab(url: String = "", opener: Long = 0L, select: Boolean = true): Tab {
+        val t = Tabs.make(url)
+        t.opener = opener
+        val at = (Tabs.current + 1).coerceAtMost(Tabs.all.size)
+        Tabs.all.add(at, t)
+        if (select) { Tabs.current = at; show(t, from = 1) } else { sayTab(); Tabs.save(context) }
+        return t
+    }
+
+    fun select(i: Int, from: Int = 0) {
+        if (i !in Tabs.all.indices) return
+        thumbNow()
+        Tabs.current = i
+        show(Tabs.all[i], from = from)
+    }
+
+    /** Closes [t]; the pill brings it back (at the same place, with the same address). */
+    fun close(t: Tab, quietly: Boolean = false) {
+        val i = Tabs.all.indexOf(t)
+        if (i < 0) return
+        Tabs.all.removeAt(i)
+        val wasCurrent = i == Tabs.current
+        t.web?.let { if (it === shownWeb) { stage.removeView(it); shownWeb = null }; it.stopLoading(); it.onPause() }
+        if (Tabs.all.isEmpty()) Tabs.all.add(Tabs.make())
+        if (wasCurrent) {
+            val opener = Tabs.indexOf(t.opener)
+            Tabs.current = if (opener >= 0) opener else i.coerceAtMost(Tabs.all.size - 1)
+            show(Tabs.now, from = -1)
+        } else {
+            if (i < Tabs.current) Tabs.current--
+            sayTab()
+            Tabs.save(context)
+        }
+        val keep = t.web
+        if (quietly) { keep?.destroy(); t.web = null; return }
+        host.undo.show("${t.name} closed") {
+            val at = i.coerceAtMost(Tabs.all.size)
+            // The new tab page left in its place goes again, if nothing was done with it.
+            if (Tabs.all.size == 1 && Tabs.all[0].blank && Tabs.all[0].web == null) Tabs.all.clear()
+            Tabs.all.add(at.coerceAtMost(Tabs.all.size), t)
+            Tabs.current = Tabs.all.indexOf(t)
+            show(t, from = 1)
+            onTop()
+        }
+        main.postDelayed({ if (t !in Tabs.all) { t.web?.destroy(); t.web = null } }, UndoPill.HIDE_MS + 2000L)
+    }
+
+    /** Every tab closed but a fresh one; the pill brings them all back. */
+    fun closeAll() {
+        thumbNow()
+        val before = ArrayList(Tabs.all)
+        val was = Tabs.current
+        shownWeb?.let { stage.removeView(it); it.onPause() }
+        shownWeb = null
+        Tabs.all.clear()
+        Tabs.all.add(Tabs.make())
+        Tabs.current = 0
+        show(Tabs.now)
+        host.undo.show("${before.size} tabs closed") {
+            Tabs.all.clear(); Tabs.all.addAll(before); Tabs.current = was
+            show(Tabs.now)
+            onTop()
+        }
+        main.postDelayed({ for (t in before) if (t !in Tabs.all) { t.web?.destroy(); t.web = null } }, UndoPill.HIDE_MS + 2000L)
+    }
+
+    private fun step(dir: Int) {
+        val n = Tabs.all.size
+        if (n < 2) { Buzz.buzz(this, Buzz.Kind.REJECT); return }
+        Buzz.buzz(this, Buzz.Kind.TICK)
+        select((Tabs.current + dir + n) % n, from = dir)
+    }
+
+    /** A small picture of the tab showing, for the tabs screen (in memory only). */
+    fun thumbNow(done: () -> Unit = {}) {
+        val t = Tabs.now ?: return done()
+        val w = shownWeb
+        if (t.blank || w == null || !w.isLaidOut || w.width == 0) { done(); return }
+        val at = IntArray(2)
+        w.getLocationInWindow(at)
+        val src = Rect(at[0], at[1], at[0] + w.width, at[1] + (w.height).coerceAtMost((w.width * 1.5f).toInt()))
+        val bmp = Bitmap.createBitmap((src.width() / 3).coerceAtLeast(1), (src.height() / 3).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(host.window, src, bmp, { ok -> if (ok == PixelCopy.SUCCESS) t.thumb = bmp; done() }, main)
+        } catch (e: Exception) { done() }
+    }
+
+    private fun openTabs() {
+        thumbNow { host.push(TabsScreen(host, this)) }
+    }
+
+    fun openAddress(text: String? = null) = host.push(AddressScreen(host, this, text))
+
+    // ---- Back, reload ----
+
+    private fun goBack() {
+        if (!onBack()) Buzz.buzz(this, Buzz.Kind.REJECT)
+    }
+
+    override fun onBack(): Boolean {
+        if (full.visibility == View.VISIBLE) { fullScreenEnds(); return true }
+        if (findRow.visibility == View.VISIBLE) { endFind(); return true }
+        val t = Tabs.now ?: return false
+        val w = t.web
+        if (!t.blank && w != null && w.canGoBack()) { w.goBack(); return true }
+        if (t.opener != 0L && Tabs.indexOf(t.opener) >= 0) { close(t, quietly = true); return true }
+        return false
+    }
+
+    private fun reloadOrStop() {
+        val t = Tabs.now ?: return
+        val w = t.web ?: return openAddress()
+        if (t.progress < 100) { w.stopLoading(); t.progress = 100; sayTab() } else w.reload()
+    }
+
+    override fun onShown() {
+        onTop()
+    }
+
+    /** Back on top (a screen over it closed): the tab as it is now. */
+    fun onTop() {
+        val t = Tabs.now ?: return
+        if (t.blank) newTab.refresh()
+        t.web?.let { Web.apply(it, t, prefs) }
+        sayTab()
+    }
+
+    // ---- What a page tells us ----
+
+    override fun progressed(t: Tab) { if (t === Tabs.now) pill.set(t) }
+    override fun started(t: Tab) {
+        if (t !== Tabs.now) return
+        strip.setBackgroundColor(Color.TRANSPARENT)
+        lightBars(0)
+        sayTab()
+    }
+    override fun finished(t: Tab) {
+        if (t !== Tabs.now) { Tabs.save(context); return }
+        sayTab()
+        Tabs.save(context)
+        // The page's own colour (its theme-color) under the status bar.
+        t.web?.evaluateJavascript("(function(){var m=document.querySelector('meta[name=\"theme-color\"]');return m?m.content:'';})()") { v ->
+            val c = try { Color.parseColor(v.trim('"').trim()) } catch (e: Exception) { 0 }
+            t.tint = c
+            if (t === Tabs.now) { strip.setBackgroundColor(if (c != 0) c else Color.TRANSPARENT); lightBars(c) }
+        }
+    }
+    override fun titled(t: Tab) { if (t === Tabs.now) sayTab() }
+    override fun iconed(t: Tab) {}
+    override fun blockedMore(t: Tab) {
+        prefs.blockedAll = prefs.blockedAll + 1
+    }
+
+    /** Dark icons over a light page colour, light ones otherwise. */
+    private fun lightBars(c: Int) {
+        val light = c != 0 && Color.luminance(c) > 0.55f
+        host.window.insetsController?.setSystemBarsAppearance(if (light) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
+    }
+
+    override fun opensTab(from: Tab, msg: Message): Boolean {
+        val t = Tabs.make()
+        t.opener = from.id
+        t.url = "about:blank"
+        // A window a page opens must not have been anywhere yet: the page sends it where it goes.
+        val w = makeWeb(t, loadNow = false)
+        val at = (Tabs.indexOf(from.id) + 1).coerceIn(0, Tabs.all.size)
+        Tabs.all.add(at, t)
+        Tabs.current = at
+        show(t, from = 1)
+        (msg.obj as? WebView.WebViewTransport)?.webView = w
+        msg.sendToTarget()
+        return true
+    }
+
+    override fun closes(t: Tab) = close(t, quietly = true)
+
+    override fun handOut(t: Tab, i: Intent): Boolean = try {
+        host.startActivity(i)
+        true
+    } catch (e: Exception) {
+        if (i.action == Intent.ACTION_VIEW && i.data?.scheme?.startsWith("http") != true) host.note("No app here opens that link")
+        false
+    }
+
+    override fun pickFiles(cb: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        val i = try { params.createIntent() } catch (e: Exception) { null }
+        if (i == null) { cb.onReceiveValue(null); return true }
+        host.launchForData(i) { data ->
+            cb.onReceiveValue(if (data == null) null else WebChromeClient.FileChooserParams.parseResult(android.app.Activity.RESULT_OK, data))
+        }
+        return true
+    }
+
+    override fun fullScreen(v: View, cb: WebChromeClient.CustomViewCallback) {
+        if (full.visibility == View.VISIBLE) { cb.onCustomViewHidden(); return }
+        fullCb = cb
+        full.addView(v, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        full.visibility = View.VISIBLE
+        host.window.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun fullScreenEnds() {
+        if (full.visibility != View.VISIBLE) return
+        full.removeAllViews()
+        full.visibility = View.GONE
+        host.window.insetsController?.show(WindowInsets.Type.systemBars())
+        fullCb?.onCustomViewHidden()
+        fullCb = null
+    }
+
+    /** A page asks for something (where you are, the camera): the pill asks you, and Android after if it must. */
+    override fun asks(t: Tab, what: String, allow: () -> Unit, deny: () -> Unit) {
+        var answered = false
+        val site = Address.host(t.url).ifEmpty { "This page" }
+        val perms = when (what) {
+            "where you are" -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            "your camera" -> listOf(Manifest.permission.CAMERA)
+            "your microphone" -> listOf(Manifest.permission.RECORD_AUDIO)
+            else -> listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        }
+        host.undo.show("$site wants $what", "Allow", Retro.TEAL, forMs = 12_000L) {
+            answered = true
+            askAll(perms) { ok -> if (ok) allow() else { deny(); host.note("Android didn't allow it, so the page can't have it") } }
+        }
+        main.postDelayed({ if (!answered) { answered = true; deny() } }, 12_500L)
+    }
+
+    private fun askAll(perms: List<String>, done: (Boolean) -> Unit) {
+        if (perms.isEmpty()) { done(true); return }
+        host.ask(perms[0]) { ok -> if (!ok) done(false) else askAll(perms.drop(1), done) }
+    }
+
+    override fun download(t: Tab, url: String, agent: String, disposition: String?, mime: String?) {
+        if (!url.startsWith("http")) { host.note("Kite can't save that kind of download yet"); return }
+        val name = URLUtil.guessFileName(url, disposition, mime)
+        try {
+            val r = DownloadManager.Request(Uri.parse(url))
+                .setMimeType(mime)
+                .setTitle(name)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            CookieManager.getInstance().getCookie(url)?.let { r.addRequestHeader("Cookie", it) }
+            r.addRequestHeader("User-Agent", agent)
+            context.getSystemService(DownloadManager::class.java).enqueue(r)
+            host.undo.show("Saving $name to Downloads", "Show", forMs = 6000L) { downloads() }
+        } catch (e: Exception) { host.note("That download couldn't start") }
+        // A page that was only the download (a new tab for it) goes again.
+        if (t.web?.canGoBack() == false && t.opener != 0L && t.progress >= 100 && t.title.isEmpty()) close(t, quietly = true)
+    }
+
+    fun downloads() = host.launchOutside(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+    // ---- Holding a link or a picture ----
+
+    private fun held(w: WebView): Boolean {
+        val r = w.hitTestResult
+        val extra = r.extra
+        val link: String?
+        val image: String?
+        when (r.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> { link = extra; image = null }
+            WebView.HitTestResult.IMAGE_TYPE -> { link = null; image = extra }
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                image = extra
+                val m = main.obtainMessage()
+                w.requestFocusNodeHref(m)
+                link = m.data?.getString("url")?.takeIf { it.isNotEmpty() }
+            }
+            else -> return false
+        }
+        if (link == null && image == null) return false
+        Buzz.buzz(w, Buzz.Kind.LONG)
+        spot.translationX = touchX
+        spot.translationY = touchY
+        val rows = ArrayList<MenuPop.Row>()
+        val t = Tabs.now ?: return true
+        if (link != null && link.startsWith("http")) {
+            rows.add(MenuPop.Row("Open in a new tab", Glyphs.G.PLUS) { newTab(link, opener = t.id) })
+            rows.add(MenuPop.Row("Open in the background", Glyphs.G.TABS) { newTab(link, opener = t.id, select = false); host.note("Opened behind this one") })
+            rows.add(MenuPop.Row("Copy link", Glyphs.G.COPY) { copy(link, "Link copied") })
+            rows.add(MenuPop.Row("Share link", Glyphs.G.SHARE) { share(link, null) })
+        }
+        if (image != null && image.startsWith("http")) {
+            rows.add(MenuPop.Row("Open picture", Glyphs.G.IMAGE, gap = link != null) { newTab(image, opener = t.id) })
+            rows.add(MenuPop.Row("Save picture", Glyphs.G.DOWNLOAD) { download(t, image, w.settings.userAgentString, null, null) })
+            rows.add(MenuPop.Row("Copy picture's link", Glyphs.G.COPY) { copy(image, "Link copied") })
+        }
+        if (rows.isEmpty()) return false
+        val head = Facts.view(context, Address.host(link ?: image).ifEmpty { "This page" }, (link ?: image)?.take(90), emptyList(), Retro.DIM)
+        MenuPop(context, spot, rows, { host.note(it) }, header = head).open(this)
+        return true
+    }
+
+    fun copy(text: String, said: String) {
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Link", text))
+        host.note(said)
+    }
+
+    fun share(url: String, title: String?) {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
+        if (!title.isNullOrEmpty()) i.putExtra(Intent.EXTRA_SUBJECT, title)
+        host.launchOutside(Intent.createChooser(i, null))
+    }
+
+    /** Holding the pill: the page's link, to copy or share, or what's copied, to go to. */
+    private fun linkMenu() {
+        val t = Tabs.now ?: return
+        val rows = ArrayList<MenuPop.Row>()
+        if (!t.blank) {
+            rows.add(MenuPop.Row("Copy link", Glyphs.G.COPY) { copy(t.url, "Link copied") })
+            rows.add(MenuPop.Row("Share", Glyphs.G.SHARE) { share(t.url, t.title) })
+            rows.add(MenuPop.Row("Change the address", Glyphs.G.EDIT) { openAddress(t.url) })
+        }
+        val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+        if (!clip.isNullOrEmpty() && clip.length < 2000) {
+            val url = Address.resolve(clip, Engines.at(prefs.engine))
+            val looksLink = url != null && !url.startsWith(Engines.at(prefs.engine).search(""))
+            rows.add(MenuPop.Row(if (looksLink) "Go to the copied link" else "Search for what's copied", if (looksLink) Glyphs.G.OPEN else Glyphs.G.SEARCH, gap = rows.isNotEmpty()) {
+                url?.let { go(it) }
+            })
+        }
+        if (rows.isEmpty()) { openAddress(); return }
+        MenuPop(context, pill, rows, { host.note(it) }).open(this)
+    }
+
+    /** For screenshots: the menu and the address's menu, as if pressed. */
+    fun demoMenu() = menu()
+    fun demoLinkMenu() = linkMenu()
+
+    // ---- The menu ----
+
+    private fun menu() {
+        val t = Tabs.now ?: return
+        val w = t.web
+        val page = !t.blank && w != null
+        val fav = page && Store.isFavorite(t.url)
+        val tiles = ArrayList<MenuPop.Row>()
+        if (page) {
+            tiles.add(MenuPop.Row("Forward", Glyphs.G.FORWARD, color = if (w!!.canGoForward()) Retro.INK else Retro.FAINT) { if (w.canGoForward()) w.goForward() else host.note("Nothing to go forward to") })
+            tiles.add(MenuPop.Row(if (fav) "Favorite" else "Add", if (fav) Glyphs.G.STAR_FILLED else Glyphs.G.STAR, color = if (fav) Retro.MUSTARD else Retro.INK) { favorite(t) })
+            tiles.add(MenuPop.Row("Share", Glyphs.G.SHARE) { share(t.url, t.title) })
+            tiles.add(MenuPop.Row("Find", Glyphs.G.FIND) { startFind() })
+        }
+        val rows = ArrayList<MenuPop.Row>()
+        rows.add(MenuPop.Row("New tab", Glyphs.G.PLUS) { newTab() })
+        rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR, detail = Store.favorites?.size?.takeIf { it > 0 }?.toString()) { host.push(ListsScreen(host, this, ListsScreen.Kind.FAVORITES)) })
+        rows.add(MenuPop.Row("History", Glyphs.G.HISTORY) { host.push(ListsScreen(host, this, ListsScreen.Kind.HISTORY)) })
+        rows.add(MenuPop.Row("Downloads", Glyphs.G.DOWNLOAD) { downloads() })
+        if (page) {
+            rows.add(MenuPop.Row("Desktop site", Glyphs.G.GRID, detail = if (t.desktop) "On" else "Off", on = t.desktop, gap = true) {
+                t.desktop = !t.desktop
+                Web.apply(w!!, t, prefs)
+                w.reload()
+                host.note(if (t.desktop) "Asking for the desktop site" else "Back to the phone's site")
+            })
+            rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN) { openInApp(t) })
+        }
+        rows.add(MenuPop.Row("Settings", Glyphs.G.GEAR, gap = true) { host.push(SettingsScreen(host)) })
+        val head = if (page) {
+            val secure = Address.secure(t.url)
+            Facts.view(context, Address.host(t.url).ifEmpty { t.name },
+                (if (secure) "Secure connection" else "Not secure: what you send can be read on the way") +
+                    if (t.blocked > 0) " · ${t.blocked} tracker${if (t.blocked == 1) "" else "s"} kept away" else "",
+                emptyList(), if (secure) Retro.TEAL else Retro.BRICK)
+        } else null
+        MenuPop(context, menuButton, rows, { host.note(it) }, tiles = tiles, header = head).open(this)
+    }
+
+    private fun favorite(t: Tab) {
+        if (Store.isFavorite(t.url)) {
+            val back = Store.removeFavorite(context, t.url) ?: return
+            host.undo.show("Taken out of favorites") { back() }
+        } else {
+            Store.addFavorite(context, t.url, t.name, t.icon)
+            Buzz.buzz(this, Buzz.Kind.CONFIRM)
+            host.note("Added to favorites")
+        }
+    }
+
+    /** The page in the app it belongs to (YouTube, Maps), if there is one other than a browser. */
+    private fun openInApp(t: Tab) {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(t.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { host.startActivity(i) } catch (e: Exception) { host.note("No app here opens this page") }
+    }
+
+    // ---- Find on the page ----
+
+    private fun buildFind() {
+        findRow.gravity = Gravity.CENTER_VERTICAL
+        findField.imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        val box = Ui.pill(context, null, findField, findCount)
+        box.minimumHeight = (52 * d).toInt()
+        findRow.addView(RoundButton(context, Glyphs.G.CLOSE) { endFind() }.apply { size = 48 })
+        findRow.addView(box, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
+        findRow.addView(RoundButton(context, Glyphs.G.BACK) { shownWeb?.findNext(false) }.apply { size = 48; rotation = 90f; contentDescription = "Earlier on the page" })
+        findRow.addView(RoundButton(context, Glyphs.G.BACK) { shownWeb?.findNext(true) }.apply { size = 48; rotation = -90f; contentDescription = "Further down" },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
+        findField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString().orEmpty()
+                if (q.isEmpty()) { shownWeb?.clearMatches(); findCount.text = "" } else shownWeb?.findAllAsync(q)
+            }
+        })
+        findField.setOnEditorActionListener { _, _, _ -> shownWeb?.findNext(true); true }
+    }
+
+    private fun startFind() {
+        val w = shownWeb ?: return
+        w.setFindListener { at, count, done -> if (done) findCount.text = if (count == 0) "None" else "${at + 1} of $count" }
+        showDock()
+        bar.visibility = View.GONE
+        Motion.show(findRow, true)
+        host.showKeyboard(findField)
+    }
+
+    private fun endFind() {
+        shownWeb?.clearMatches()
+        findField.setText("")
+        host.hideKeyboard()
+        findRow.visibility = View.GONE
+        Motion.show(bar, true)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        Tabs.save(context)
+    }
+}
