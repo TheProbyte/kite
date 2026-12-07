@@ -684,7 +684,7 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
         if (v.visibility != View.VISIBLE) return false
         v.getLocationOnScreen(spot)
         if (x < spot[0] || x > spot[0] + v.width || y < spot[1] || y > spot[1] + v.height) return false
-        if (v is ScrollView && v.canScrollVertically(-1)) return true
+        if ((v is ScrollView || v is android.webkit.WebView) && v.canScrollVertically(-1)) return true
         if (v is ViewGroup) for (i in 0 until v.childCount) if (scrolledUnder(v.getChildAt(i), x, y)) return true
         return false
     }

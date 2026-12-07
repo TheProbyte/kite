@@ -51,6 +51,26 @@ class Prefs(ctx: Context) {
         get() = int("historyDays", 90)
         set(v) = put("historyDays", v)
 
+    /** Cookie banners are answered for you: Reject, or only what's needed ([PageTidy]). */
+    var cookieBanners: Boolean
+        get() = bool("cookieBanners", true)
+        set(v) = put("cookieBanners", v)
+
+    /** Pulling a page down past its top reloads it. */
+    var pullReload: Boolean
+        get() = bool("pullReload", true)
+        set(v) = put("pullReload", v)
+
+    /** Reader view's text size, in CSS pixels ([Reader.SIZES]). */
+    var readerSize: Int
+        get() = int("readerSize", 19)
+        set(v) = put("readerSize", v)
+
+    /** Sites private tabs went to, until they're forgotten ([Private]). */
+    var privateSites: Set<String>
+        get() = (sp.getStringSet("privateSites", null) ?: emptySet()).toSet()
+        set(v) = sp.edit().putStringSet("privateSites", v).apply()
+
     /** Trackers kept away, all time (the count on Settings' card). */
     var blockedAll: Long
         get() = long("blockedAll", 0L)

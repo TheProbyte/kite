@@ -156,6 +156,37 @@ object Store {
         }
     }
 
+    /** Every page of [sites] goes from history (This site › Hold to forget this site). */
+    fun forgetSite(ctx: Context, sites: Set<String>) {
+        if (demo || sites.isEmpty()) return
+        writer.execute {
+            try {
+                val db = db(ctx)
+                val urls = ArrayList<String>()
+                for (site in sites) db.rawQuery("SELECT url FROM history WHERE url LIKE ?", arrayOf("%$site%")).use { c ->
+                    while (c.moveToNext()) c.getString(0)?.let { if (Address.site(Address.host(it)) == site) urls.add(it) }
+                }
+                for (u in urls) db.delete("history", "url = ?", arrayOf(u))
+            } catch (e: Exception) { }
+        }
+    }
+
+    /** Which of [sites] are in history or favorites (so they weren't only visited privately). */
+    fun sitesKnown(ctx: Context, sites: Set<String>, done: (Set<String>) -> Unit) {
+        val favs = favorites.orEmpty().map { Address.site(Address.host(it.url)) }.toSet()
+        if (demo) { done(sites.intersect(favs)); return }
+        reader.execute {
+            val out = HashSet<String>(sites.intersect(favs))
+            try {
+                val db = db(ctx)
+                for (site in sites) if (site !in out) db.rawQuery("SELECT url FROM history WHERE url LIKE ?", arrayOf("%$site%")).use { c ->
+                    while (c.moveToNext()) if (Address.site(Address.host(c.getString(0) ?: "")) == site) { out.add(site); break }
+                }
+            } catch (e: Exception) { }
+            main.post { done(out) }
+        }
+    }
+
     /** History since [since] goes (0: all of it). [done] hears how many pages went. */
     fun clearHistory(ctx: Context, since: Long, done: (Int) -> Unit) {
         if (demo) { done(0); return }

@@ -26,6 +26,18 @@ class Tab(val id: Long, var url: String, var title: String) {
     var desktop = false
     /** The page's own colour for the strip under the status bar (its theme-color), or 0. */
     var tint = 0
+    /** A private tab: kept out of history and tabs.json; the sites it went to are forgotten once the last one closes. */
+    var isPrivate = false
+    /** A link peeked at from a held link: kept out of history. */
+    var peek = false
+    /** When it was last on screen, and how far down it was read (0 to 1), for the new tab page's Carry on. */
+    var seenAt = 0L
+    var read = 0f
+    /** Restored after a restart: once it loads, it goes back down to where it was read to. */
+    var resume = false
+
+    /** Whether what it visits goes into history. */
+    val remembers get() = !isPrivate && !peek
 
     val blank get() = url.isEmpty()
     val name get() = if (blank) "New tab" else Address.name(title, url)
@@ -58,7 +70,11 @@ object Tabs {
                 val a = o.getJSONArray("tabs")
                 for (i in 0 until a.length()) {
                     val t = a.getJSONObject(i)
-                    all.add(make(t.optString("url"), t.optString("title")))
+                    val tab = make(t.optString("url"), t.optString("title"))
+                    tab.seenAt = t.optLong("seen", 0L)
+                    tab.read = t.optDouble("read", 0.0).toFloat().coerceIn(0f, 1f)
+                    tab.resume = tab.read > 0.02f
+                    all.add(tab)
                 }
                 current = o.optInt("current", 0)
             }
@@ -71,8 +87,14 @@ object Tabs {
     fun save(ctx: Context) {
         if (demo) return
         val a = JSONArray()
-        for (t in all) a.put(JSONObject().put("url", t.url).put("title", t.title))
-        val text = JSONObject().put("tabs", a).put("current", current).toString()
+        // Private tabs are never written down; where you are counts among the tabs that are.
+        val kept = all.filter { !it.isPrivate }
+        for (t in kept) a.put(JSONObject().put("url", t.url).put("title", t.title).apply {
+            if (t.seenAt > 0) put("seen", t.seenAt)
+            if (t.read > 0.02f) put("read", (t.read * 1000).toInt() / 1000.0)
+        })
+        val at = kept.indexOf(now).let { if (it >= 0) it else kept.indexOfLast { all.indexOf(it) < current }.coerceAtLeast(0) }
+        val text = JSONObject().put("tabs", a).put("current", at).toString()
         val f = file(ctx)
         writer.execute {
             try {

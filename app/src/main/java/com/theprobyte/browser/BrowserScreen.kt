@@ -61,6 +61,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val menuButton = RoundButton(context, Glyphs.G.MORE) { menu() }
     // Find on the page: the dock's row turns into this while it's open.
     private val findRow = Ui.hbox(context)
+    /** Hiding something on the page: the dock's row while you pick it. */
+    private val pickRow = Ui.hbox(context)
+    private val pullDot = PullDot(context)
+    private var pullRun: Motion.Runner? = null
     private val findField = Ui.input(context, "Find on this page")
     private val findCount = Ui.text(context, "", 13f, Fonts.body, Retro.DIM).apply { fontFeatureSettings = "tnum" }
     /** A video playing full screen, over everything. */
@@ -90,6 +94,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         Trackers.load(context)
         Store.start(context)
         Tabs.restore(context)
+        // Kite closed while private tabs were open: what only they went to is forgotten now.
+        if (prefs.privateSites.isNotEmpty()) Private.forgetAll(context)
         background = Backdrop()
         addView(stage, LayoutParams(Ui.MATCH, Ui.MATCH))
         addView(strip, LayoutParams(Ui.MATCH, 0))
@@ -114,7 +120,18 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         buildFind()
         dock.addView(findRow, Ui.lp())
         findRow.visibility = View.GONE
+        buildPick()
+        dock.addView(pickRow, Ui.lp())
+        pickRow.visibility = View.GONE
         line.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); showDock() }
+        // Holding the line goes back to the top of the page.
+        line.setOnLongClickListener {
+            Buzz.buzz(it, Buzz.Kind.LONG)
+            shownWeb?.let { w -> w.flingScroll(0, 0); w.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null) }
+            true
+        }
+        pullDot.alpha = 0f
+        addView(pullDot, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         addView(line, LayoutParams(Ui.MATCH, lineRoom, Gravity.BOTTOM))
         addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
         dock.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) fitStage() }
@@ -138,6 +155,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     override fun bars(l: Int, t: Int, r: Int, b: Int) {
         top = t
+        pullDot.translationY = t - 56 * d
         val ime = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         val typingInPage = ime && shownWeb?.hasFocus() == true
         bottom = b
@@ -185,7 +203,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private fun canMelt(): Boolean {
         val t = Tabs.now ?: return false
-        return dockShown && melts() && t.progress >= 100 && findRow.visibility != View.VISIBLE && full.visibility != View.VISIBLE
+        return dockShown && melts() && t.progress >= 100 && findRow.visibility != View.VISIBLE && pickRow.visibility != View.VISIBLE && full.visibility != View.VISIBLE
     }
 
     /** A few seconds after the dock comes up (and nothing's touched it), it melts. */
@@ -198,7 +216,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         main.removeCallbacks(meltLater)
         val typing = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         if (!dockShown || !(melts() || typing && Tabs.now?.blank == false)) return
-        if (findRow.visibility == View.VISIBLE) return
+        if (findRow.visibility == View.VISIBLE || pickRow.visibility == View.VISIBLE) return
         dockShown = false
         moveDock(1f)
     }
@@ -250,7 +268,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // Until the page knows its height it reads as not started; a page that fits the screen is all read.
         if (w.contentHeight == 0) { line.progress(0f); return }
         val range = w.contentHeight * w.scale - w.height
-        line.progress(if (range <= 1f) 1f else w.scrollY / range)
+        val k = if (range <= 1f) 1f else (w.scrollY / range).coerceIn(0f, 1f)
+        line.progress(k)
+        if (!t.resume) t.read = if (range <= 1f) 0f else k
     }
 
     /**
@@ -320,6 +340,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Shows [t]: its page (made the first time), or the new tab page. */
     fun show(t: Tab?, animate: Boolean = true, from: Int = 0) {
         t ?: return
+        val now = System.currentTimeMillis()
+        Tabs.all.firstOrNull { it.web === shownWeb && it !== t }?.seenAt = now
+        t.seenAt = now
         val old = shownWeb
         val web = if (t.blank) null else (t.web ?: makeWeb(t))
         if (old !== web) {
@@ -353,6 +376,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private fun makeWeb(t: Tab, loadNow: Boolean = true): WebView {
         val w = Web.make(context, t, this)
+        w.pullable = prefs.pullReload
+        w.onPull = { px -> if (w === shownWeb) pulling(px) }
+        w.onLetGo = { px -> if (w === shownWeb) letGo(px, w) }
         w.setOnScrollChangeListener { _, _, y, _, oy -> if (w === shownWeb) scrolledBy(y, y - oy) }
         w.setOnLongClickListener { held(w) }
         t.web = w
@@ -379,6 +405,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         t.url = url
         t.progress = 5
         val w = t.web ?: return show(t)
+        Web.apply(w, t, prefs, url)
         val demo = DemoPages.html(url)
         if (demo != null) w.loadDataWithBaseURL(url, demo, "text/html", "utf-8", url) else w.loadUrl(url)
         if (t === Tabs.now) sayTab()
@@ -410,9 +437,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     /** A new tab, after the one showing; [url] empty for the new tab page. */
-    fun newTab(url: String = "", opener: Long = 0L, select: Boolean = true): Tab {
+    fun newTab(url: String = "", opener: Long = 0L, select: Boolean = true, isPrivate: Boolean = Tabs.byId(opener)?.isPrivate == true): Tab {
         val t = Tabs.make(url)
         t.opener = opener
+        t.isPrivate = isPrivate
         val at = (Tabs.current + 1).coerceAtMost(Tabs.all.size)
         Tabs.all.add(at, t)
         if (select) { Tabs.current = at; show(t, from = 1) } else { sayTab(); Tabs.save(context) }
@@ -444,6 +472,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             Tabs.save(context)
         }
         val keep = t.web
+        if (t.isPrivate) privateGone()
         if (quietly) { keep?.destroy(); t.web = null; return }
         host.undo.show("${t.name} closed") {
             val at = i.coerceAtMost(Tabs.all.size)
@@ -474,6 +503,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             onTop()
         }
         main.postDelayed({ for (t in before) if (t !in Tabs.all) { t.web?.destroy(); t.web = null } }, UndoPill.HIDE_MS + 2000L)
+        if (before.any { it.isPrivate }) privateGone()
+    }
+
+    /** The last private tab closed: once the pill can't bring it back, the sites only private tabs went to are forgotten. */
+    private fun privateGone() {
+        if (Tabs.all.any { it.isPrivate }) return
+        main.postDelayed({
+            if (Tabs.all.none { it.isPrivate }) Private.forgetAll(context) { n -> if (n > 0) host.note("Private tabs closed: $n site${if (n == 1) "" else "s"} forgotten") }
+        }, UndoPill.HIDE_MS + 2500L)
     }
 
     private fun step(dir: Int) {
@@ -512,6 +550,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     override fun onBack(): Boolean {
         if (full.visibility == View.VISIBLE) { fullScreenEnds(); return true }
         if (findRow.visibility == View.VISIBLE) { endFind(); return true }
+        if (pickRow.visibility == View.VISIBLE) { endPick(); return true }
         val t = Tabs.now ?: return false
         val w = t.web
         if (!t.blank && w != null && w.canGoBack()) { w.goBack(); return true }
@@ -543,12 +582,21 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     override fun progressed(t: Tab) { if (t === Tabs.now) { pill.set(t); readLine() } }
     override fun started(t: Tab) {
+        t.web?.let { Web.apply(it, t, prefs) }
+        if (pickRow.visibility == View.VISIBLE && t === Tabs.now) endPick()
         if (t !== Tabs.now) return
         strip.setBackgroundColor(Color.TRANSPARENT)
         lightBars(0)
         sayTab()
     }
     override fun finished(t: Tab) {
+        tidy(t)
+        // Back after a restart: down to where it was read to, once.
+        if (t.resume) {
+            t.resume = false
+            val k = t.read
+            if (k > 0.02f) t.web?.evaluateJavascript("(function(){var h=document.documentElement.scrollHeight-innerHeight;if(h>0)scrollTo(0,h*$k);})()", null)
+        }
         if (t !== Tabs.now) { Tabs.save(context); return }
         sayTab()
         readLine()
@@ -579,6 +627,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     override fun opensTab(from: Tab, msg: Message): Boolean {
         val t = Tabs.make()
         t.opener = from.id
+        t.isPrivate = from.isPrivate
         t.url = "about:blank"
         // A window a page opens must not have been anywhere yet: the page sends it where it goes.
         val w = makeWeb(t, loadNow = false)
@@ -633,16 +682,36 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** A page asks for something (where you are, the camera): the pill asks you, and Android after if it must. */
     override fun asks(t: Tab, what: String, allow: () -> Unit, deny: () -> Unit) {
         var answered = false
-        val site = Address.host(t.url).ifEmpty { "This page" }
+        val pageHost = Address.host(t.url)
+        val site = pageHost.ifEmpty { "This page" }
         val perms = when (what) {
             "where you are" -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
             "your camera" -> listOf(Manifest.permission.CAMERA)
             "your microphone" -> listOf(Manifest.permission.RECORD_AUDIO)
             else -> listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         }
+        val keys = when (what) {
+            "where you are" -> setOf("location")
+            "your camera" -> setOf("camera")
+            "your microphone" -> setOf("microphone")
+            else -> setOf("camera", "microphone")
+        }
+        // Allowed here before (and still by Android): it may, without the pill asking. Never in a private tab.
+        val remembered = Sites.of(context, pageHost)
+        if (!t.isPrivate && pageHost.isNotEmpty() && remembered.allowed.containsAll(keys) &&
+            perms.all { context.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) { allow(); return }
         host.undo.show("$site wants $what", "Allow", Retro.TEAL, forMs = 12_000L) {
             answered = true
-            askAll(perms) { ok -> if (ok) allow() else { deny(); host.note("Android didn't allow it, so the page can't have it") } }
+            askAll(perms) { ok ->
+                if (ok) {
+                    allow()
+                    if (!t.isPrivate && pageHost.isNotEmpty()) {
+                        val s = Sites.of(context, pageHost)
+                        s.allowed.addAll(keys)
+                        Sites.keep(context, pageHost, s)
+                    }
+                } else { deny(); host.note("Android didn't allow it, so the page can't have it") }
+            }
         }
         main.postDelayed({ if (!answered) { answered = true; deny() } }, 12_500L)
     }
@@ -670,7 +739,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (t.web?.canGoBack() == false && t.opener != 0L && t.progress >= 100 && t.title.isEmpty()) close(t, quietly = true)
     }
 
-    fun downloads() = host.launchOutside(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    /** Downloads: in Crate, Kite's sibling, when it's on the phone; else Android's own list. */
+    fun downloads() {
+        val crate = Intent("com.theprobyte.files.SHOW_DOWNLOADS").setPackage("com.theprobyte.files").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (crate.resolveActivity(context.packageManager) != null) try { host.startActivity(crate); return } catch (e: Exception) { }
+        host.launchOutside(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     // ---- Holding a link or a picture ----
 
@@ -697,6 +771,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val rows = ArrayList<MenuPop.Row>()
         val t = Tabs.now ?: return true
         if (link != null && link.startsWith("http")) {
+            rows.add(MenuPop.Row("Peek", Glyphs.G.EYE) { peek(link, t) })
             rows.add(MenuPop.Row("Open in a new tab", Glyphs.G.PLUS) { newTab(link, opener = t.id) })
             rows.add(MenuPop.Row("Open in the background", Glyphs.G.TABS) { newTab(link, opener = t.id, select = false); host.note("Opened behind this one") })
             rows.add(MenuPop.Row("Copy link", Glyphs.G.COPY) { copy(link, "Link copied") })
@@ -750,6 +825,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun demoLinkMenu() = linkMenu()
     fun demoTabs() = openTabs()
     fun demoMelt() = hideDock()
+    fun demoReader() { Tabs.now?.let { reader(it) } }
+    fun demoSite() { Tabs.now?.let { siteSheet(it) } }
+    fun demoPeek() { Tabs.now?.let { peek("https://trailbook.example/ridge-loop", it) } }
+    fun demoPick() = startPick()
+    fun demoPull() { pulling(150 * d) }
 
     // ---- The menu ----
 
@@ -762,32 +842,40 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (page) {
             tiles.add(MenuPop.Row("Forward", Glyphs.G.FORWARD, color = if (w!!.canGoForward()) Retro.INK else Retro.FAINT) { if (w.canGoForward()) w.goForward() else host.note("Nothing to go forward to") })
             tiles.add(MenuPop.Row(if (fav) "Favorite" else "Add", if (fav) Glyphs.G.STAR_FILLED else Glyphs.G.STAR, color = if (fav) Retro.MUSTARD else Retro.INK) { favorite(t) })
+            tiles.add(MenuPop.Row("Reader", Glyphs.G.TEXT) { reader(t) })
             tiles.add(MenuPop.Row("Share", Glyphs.G.SHARE) { share(t.url, t.title) })
             tiles.add(MenuPop.Row("Find", Glyphs.G.FIND) { startFind() })
         }
         val rows = ArrayList<MenuPop.Row>()
         rows.add(MenuPop.Row("New tab", Glyphs.G.PLUS) { newTab() })
+        rows.add(MenuPop.Row("Private tab", Glyphs.G.EYE, color = Retro.TEAL) { newTab(isPrivate = true); host.note("Private: kept out of history, and its sites forgotten when it closes") })
         rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR, detail = Store.favorites?.size?.takeIf { it > 0 }?.toString()) { host.push(ListsScreen(host, this, ListsScreen.Kind.FAVORITES)) })
         rows.add(MenuPop.Row("History", Glyphs.G.HISTORY) { host.push(ListsScreen(host, this, ListsScreen.Kind.HISTORY)) })
         rows.add(MenuPop.Row("Downloads", Glyphs.G.DOWNLOAD) { downloads() })
+        rows.add(MenuPop.Row("Settings", Glyphs.G.GEAR) { host.push(SettingsScreen(host)) })
         if (page) {
-            rows.add(MenuPop.Row("Desktop site", Glyphs.G.GRID, detail = if (t.desktop) "On" else "Off", on = t.desktop, gap = true) {
+            rows.add(MenuPop.Row("This site", Glyphs.G.SHIELD, gap = true) { siteSheet(t) })
+            rows.add(MenuPop.Row("Hide something", Glyphs.G.ERASER) { startPick() })
+            rows.add(MenuPop.Row("Desktop site", Glyphs.G.GRID, on = t.desktop) {
                 t.desktop = !t.desktop
                 Web.apply(w!!, t, prefs)
                 w.reload()
                 host.note(if (t.desktop) "Asking for the desktop site" else "Back to the phone's site")
             })
             rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN) { openInApp(t) })
+            if (hasNotes()) rows.add(MenuPop.Row("Send to Notes", Glyphs.G.NOTE) { sendToNotes(t) })
+            rows.add(MenuPop.Row("Save as PDF", Glyphs.G.DOWNLOAD) { savePdf(t) })
         }
-        rows.add(MenuPop.Row("Settings", Glyphs.G.GEAR, gap = true) { host.push(SettingsScreen(host)) })
+        rows.add(MenuPop.Row("Forget everything", Glyphs.G.TRASH, color = Retro.BRICK, holdMs = 1200L, gap = true) { forgetEverything() })
         val head = if (page) {
             val secure = Address.secure(t.url)
             Facts.view(context, Address.host(t.url).ifEmpty { t.name },
+                (if (t.isPrivate) "Private tab · " else "") +
                 (if (secure) "Secure connection" else "Not secure: what you send can be read on the way") +
                     if (t.blocked > 0) " · ${t.blocked} tracker${if (t.blocked == 1) "" else "s"} kept away" else "",
                 emptyList(), if (secure) Retro.TEAL else Retro.BRICK)
         } else null
-        MenuPop(context, menuButton, rows, { host.note(it) }, tiles = tiles, header = head).open(this)
+        MenuPop(context, menuButton, rows, { host.note(it) }, tiles = tiles, header = head, grid = true).open(this)
     }
 
     private fun favorite(t: Tab) {
@@ -806,6 +894,170 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(t.url)).addCategory(Intent.CATEGORY_BROWSABLE)
             .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER or Intent.FLAG_ACTIVITY_NEW_TASK)
         try { host.startActivity(i) } catch (e: Exception) { host.note("No app here opens this page") }
+    }
+
+    // ---- Reader view ----
+
+    private var readerJs: String? = null
+
+    /** The page's article in Kite's own look ([ReaderScreen]), or a word that there isn't one. */
+    private fun reader(t: Tab) {
+        val w = t.web ?: return
+        val js = readerJs ?: try { context.assets.open("reader.js").bufferedReader().use { it.readText() } } catch (e: Exception) { null }.also { readerJs = it } ?: return
+        w.evaluateJavascript(js) { raw ->
+            val a = Reader.parse(raw)
+            if (a == null) host.note("This page has no article to read")
+            else host.push(ReaderScreen(host, a, t.url))
+        }
+    }
+
+    // ---- Tidying pages: cookie banners, ad leftovers, what you hid ----
+
+    /** Kite's small script for a loaded page ([PageTidy]): banners answered, empty ad boxes and your hidden things gone. */
+    fun tidy(t: Tab) {
+        val w = t.web ?: return
+        val site = Sites.of(context, Address.host(t.url))
+        val js = PageTidy.script(prefs.cookieBanners, prefs.blockTrackers, site.hidden) ?: return
+        w.evaluateJavascript(js, null)
+    }
+
+    private fun buildPick() {
+        pickRow.gravity = Gravity.CENTER_VERTICAL
+        pickRow.addView(RoundButton(context, Glyphs.G.CLOSE) { endPick() }.apply { size = 48; contentDescription = "Stop hiding" })
+        pickRow.addView(Ui.text(context, "Tap what to hide", 14f, Fonts.body, Retro.DIM).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (10 * d).toInt(); rightMargin = (8 * d).toInt() })
+        pickRow.addView(Ui.button(context, "Bigger") {
+            shownWeb?.evaluateJavascript("window.__kitePick?window.__kitePick.up():false") { v -> if (v != "true") host.note("Tap something first, then Bigger takes what's around it") }
+        }, LinearLayout.LayoutParams(Ui.WRAP, (48 * d).toInt()).apply { rightMargin = (8 * d).toInt() })
+        pickRow.addView(Ui.button(context, "Hide", filled = true) { hidePicked() }, LinearLayout.LayoutParams(Ui.WRAP, (48 * d).toInt()))
+    }
+
+    /** Hide something: taps on the page light what's under them (and don't follow links) until Hide or the cross. */
+    private fun startPick() {
+        val w = shownWeb ?: return
+        if (findRow.visibility == View.VISIBLE) endFind()
+        w.evaluateJavascript(PageTidy.PICK, null)
+        showDock()
+        main.removeCallbacks(meltLater)
+        bar.visibility = View.GONE
+        Motion.show(pickRow, true)
+    }
+
+    private fun endPick() {
+        shownWeb?.evaluateJavascript("window.__kitePick&&window.__kitePick.end()", null)
+        pickRow.visibility = View.GONE
+        Motion.show(bar, true)
+        meltSoon()
+    }
+
+    /** What's lit goes, on every page of the site, for good (the pill brings it back). */
+    private fun hidePicked() {
+        val t = Tabs.now ?: return
+        val w = t.web ?: return
+        w.evaluateJavascript("window.__kitePick?window.__kitePick.take():''") { raw ->
+            val sel = try { org.json.JSONTokener(raw).nextValue() as? String } catch (e: Exception) { null }.orEmpty()
+            if (sel.isEmpty()) { host.note("Tap something on the page first"); return@evaluateJavascript }
+            if (!Sites.safeSelector(sel)) { host.note("That one can't be hidden for good"); return@evaluateJavascript }
+            val pageHost = Address.host(t.url)
+            val site = Sites.of(context, pageHost)
+            if (sel !in site.hidden) site.hidden.add(sel)
+            Sites.keep(context, pageHost, site)
+            tidy(t)
+            Buzz.buzz(this, Buzz.Kind.CONFIRM)
+            val name = Address.site(pageHost)
+            host.undo.show("Hidden on $name") {
+                val s2 = Sites.of(context, pageHost)
+                s2.hidden.remove(sel)
+                Sites.keep(context, pageHost, s2)
+                w.evaluateJavascript(PageTidy.unhide(listOf(sel)), null)
+                tidy(t)
+            }
+        }
+    }
+
+    // ---- Pull to reload ----
+
+    private val pullLine get() = 84 * d
+
+    /** The finger [px] past the top of the page: the dot comes down with it, slower the further it goes. */
+    private fun pulling(px: Float) {
+        pullRun?.cancel()
+        val shown = pullLine * (1f - 1f / (1f + px / pullLine / 1.6f)) * 1.6f
+        val k = shown / pullLine
+        if (k >= 1f && pullDot.k < 1f) Buzz.buzz(this, Buzz.Kind.TICK)
+        pullDot.k = k
+        pullDot.alpha = (k * 2.2f).coerceIn(0f, 1f)
+        pullDot.translationY = top - 56 * d + shown + 12 * d
+    }
+
+    private fun letGo(px: Float, w: WebView) {
+        val go = pullDot.k >= 1f && px > 0f
+        if (go) { Buzz.buzz(this, Buzz.Kind.CONFIRM); w.reload() }
+        val from = pullDot.translationY
+        val to = top - 56 * d
+        val s = Motion.follow(0f)
+        s.to(1f)
+        pullRun = Motion.run(pullDot, s, { v ->
+            pullDot.translationY = from + (to - from) * v
+            pullDot.alpha = (1f - v).coerceIn(0f, 1f) * (if (go) 1f else 0.8f)
+            if (go) pullDot.rotation = 360f * v
+        }) { pullDot.k = 0f; pullDot.rotation = 0f; pullDot.alpha = 0f }
+    }
+
+    /** Settings › Pages › Pull down to reload, changed: every open tab follows. */
+    fun pullChanged() { for (t in Tabs.all) (t.web as? KiteWeb)?.pullable = prefs.pullReload }
+
+    // ---- This site, peeking, sending, saving ----
+
+    private fun siteSheet(t: Tab) {
+        val sh = SiteSheet(this, t)
+        addView(sh, LayoutParams(Ui.MATCH, Ui.MATCH))
+        sh.bars(bottom)
+        sh.open()
+    }
+
+    private fun peek(url: String, from: Tab) {
+        val sh = PeekSheet(this, url, from)
+        addView(sh, LayoutParams(Ui.MATCH, Ui.MATCH))
+        sh.bars(bottom)
+        sh.open()
+    }
+
+    private fun hasNotes() = try { context.packageManager.getPackageInfo("com.theprobyte.notes", 0); true } catch (e: Exception) { false }
+
+    /** The page into a new note in Notes: its title and link. */
+    private fun sendToNotes(t: Tab) {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage("com.theprobyte.notes")
+            .putExtra(Intent.EXTRA_SUBJECT, t.name)
+            .putExtra(Intent.EXTRA_TEXT, t.url)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { host.startActivity(i) } catch (e: Exception) { host.note("Notes couldn't take it") }
+    }
+
+    /** The page as a PDF, through Android's own print page (Save as PDF there). */
+    private fun savePdf(t: Tab) {
+        val w = t.web ?: return
+        val pm = context.getSystemService(android.print.PrintManager::class.java) ?: return
+        val name = t.name.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().take(80).ifEmpty { "Page" }
+        try { pm.print(name, w.createPrintDocumentAdapter(name), android.print.PrintAttributes.Builder().build()) }
+        catch (e: Exception) { host.note("This page can't be saved as a PDF") }
+    }
+
+    /** Held in the menu: every cookie, every site's storage, the cache, history, and every tab. */
+    private fun forgetEverything() {
+        Buzz.buzz(this, Buzz.Kind.CONFIRM)
+        CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+        android.webkit.WebStorage.getInstance().deleteAllData()
+        Store.clearHistory(context, 0L) { }
+        prefs.privateSites = emptySet()
+        shownWeb?.let { stage.removeView(it) }
+        shownWeb = null
+        for (t in Tabs.all) { t.web?.clearCache(true); t.web?.clearHistory(); t.web?.destroy(); t.web = null }
+        Tabs.all.clear()
+        Tabs.all.add(Tabs.make())
+        Tabs.current = 0
+        show(Tabs.now)
+        host.note("Everything forgotten: signed out of every site, history and tabs gone")
     }
 
     // ---- Find on the page ----

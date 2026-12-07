@@ -38,11 +38,13 @@ object SettingsIndex {
         Entry(SettingsPage.SEARCH, "browser", "Kite as your browser", "default browser links open role app"),
         Entry(SettingsPage.PRIVACY, "trackers", "Keep trackers away", "trackers block ads analytics privacy tracking"),
         Entry(SettingsPage.PRIVACY, "cookies", "Other sites' cookies", "cookies third party cross site tracking"),
+        Entry(SettingsPage.PRIVACY, "banners", "Answer cookie banners", "cookie banners consent reject popup gdpr accept annoyances"),
         Entry(SettingsPage.PRIVACY, "history", "Keep history for", "history days keep forget remember"),
         Entry(SettingsPage.PRIVACY, "clear", "Clear cookies and site data", "clear cookies site data storage sign out cache delete"),
         Entry(SettingsPage.PAGES, "text", "Text size", "text size zoom font bigger smaller reading"),
         Entry(SettingsPage.PAGES, "dark", "Dark pages", "dark mode pages night theme websites"),
         Entry(SettingsPage.PAGES, "dock", "Melt the dock while reading", "dock hide melt line scroll bottom bar reading full covered blocked"),
+        Entry(SettingsPage.PAGES, "pull", "Pull down to reload", "pull down reload refresh swipe top"),
         Entry(SettingsPage.PAGES, "sky", "Sky on the new tab page", "sky stars sun moon background new tab animation"),
         Entry(SettingsPage.LOOK, "wall", "Colours", "colour color wallpaper theme palette photo accent bloom"),
         Entry(SettingsPage.LOOK, "font", "Title font", "font typeface serif retro grotesk mono thin titles"),
@@ -454,6 +456,8 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 Toggle(context, prefs.blockTrackers) { v -> prefs.blockTrackers = v })),
             keep("cookies", Ui.row(context, "Other sites' cookies", "Off: only the site you're on can keep a cookie. Some sign-ins need it on",
                 Toggle(context, prefs.thirdPartyCookies) { v -> prefs.thirdPartyCookies = v })),
+            keep("banners", Ui.row(context, "Answer cookie banners", "Kite presses a banner's Reject (or only what's needed) for you, where the page offers it",
+                Toggle(context, prefs.cookieBanners) { v -> prefs.cookieBanners = v })),
         )
         list.addView(note("${Words.count(prefs.blockedAll)} kept away so far, from a list of ${Trackers.size} that came with Kite. Pages aren't changed; only the requests are."), Ui.lp())
         group(keep("history", padded(Ui.pillsRow(context, "Keep history for", listOf("Off", "7 days", "30 days", "90 days", "Always"),
@@ -483,6 +487,8 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
                 Toggle(context, prefs.darkPages) { v -> prefs.darkPages = v })),
             keep("dock", Ui.row(context, "Melt the dock while reading", "It melts into a thin line after a few seconds, or a flick down; tap the line or scroll up for it. Off: the dock stays, and pages end above it",
                 Toggle(context, prefs.hideDock) { v -> prefs.hideDock = v })),
+            keep("pull", Ui.row(context, "Pull down to reload", "Past the top of a page, a circle comes down with your finger; let go once it lights",
+                Toggle(context, prefs.pullReload) { v -> prefs.pullReload = v; host.home()?.pullChanged() })),
             keep("sky", Ui.row(context, "Sky on the new tab page", "The hour's sky, moving slowly: stars at night, clouds by day",
                 Toggle(context, prefs.sky) { v -> prefs.sky = v })),
         )

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -37,6 +38,51 @@ interface WebHost {
     fun download(t: Tab, url: String, agent: String, disposition: String?, mime: String?)
 }
 
+/**
+ * A tab's WebView that notices a pull past the top of a page: only once the page itself has nothing left to
+ * scroll there (Chromium hands Kite the overscroll only when the page didn't take the touch), it follows the
+ * finger down ([onPull], in pixels) and says how far it went when let go ([onLetGo]).
+ */
+class KiteWeb(ctx: Context) : WebView(ctx) {
+    var pullable = false
+    var onPull: ((Float) -> Unit)? = null
+    var onLetGo: ((Float) -> Unit)? = null
+    private var pulled = 0f
+    private var lastY = 0f
+    private var touching = false
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { touching = true; pulled = 0f; lastY = e.y }
+            MotionEvent.ACTION_MOVE -> {
+                if (pulled > 0f) {
+                    pulled = (pulled + e.y - lastY).coerceAtLeast(0f)
+                    onPull?.invoke(pulled)
+                }
+                lastY = e.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (pulled > 0f) { pulled = 0f; onPull?.invoke(0f) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                if (pulled > 0f) {
+                    val p = if (e.actionMasked == MotionEvent.ACTION_UP) pulled else 0f
+                    pulled = 0f
+                    onLetGo?.invoke(p)
+                }
+            }
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
+    override fun overScrollBy(dx: Int, dy: Int, sx: Int, sy: Int, rx: Int, ry: Int, mx: Int, my: Int, isTouch: Boolean): Boolean {
+        if (pullable && isTouch && touching && pulled == 0f && dy < 0 && sy <= 0) {
+            pulled = -dy.toFloat()
+            onPull?.invoke(pulled)
+        }
+        return super.overScrollBy(dx, dy, sx, sy, rx, ry, mx, my, isTouch)
+    }
+}
+
 /** Makes each tab's WebView, set up the same way every time. */
 object Web {
     /** Desktop Chrome, for Desktop site. */
@@ -44,8 +90,8 @@ object Web {
     private var mobileAgent: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun make(ctx: Context, t: Tab, host: WebHost): WebView {
-        val w = WebView(ctx)
+    fun make(ctx: Context, t: Tab, host: WebHost): KiteWeb {
+        val w = KiteWeb(ctx)
         val prefs = KiteApp.prefs(ctx)
         w.setBackgroundColor(Retro.BG)
         w.isVerticalScrollBarEnabled = false
@@ -65,6 +111,8 @@ object Web {
         s.allowContentAccess = false
         s.setGeolocationEnabled(true)
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        // A private tab or a peek reads nothing kept from before.
+        if (!t.remembers) s.cacheMode = WebSettings.LOAD_NO_CACHE
         apply(w, t, prefs)
         CookieManager.getInstance().setAcceptCookie(true)
 
@@ -72,7 +120,12 @@ object Web {
             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest): Boolean {
                 val url = r.url
                 val scheme = url.scheme?.lowercase() ?: return false
-                if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "javascript") return false
+                if (scheme == "http" || scheme == "https") {
+                    // Going to another site: what you set for it (desktop, text size, cookies) before it loads.
+                    if (r.isForMainFrame) apply(view, t, KiteApp.prefs(view.context), url.toString())
+                    return false
+                }
+                if (scheme == "about" || scheme == "data" || scheme == "blob" || scheme == "javascript") return false
                 // Another kind of link (a map, a call, mail, an app's page): only after a tap, handed to its app.
                 if (!r.hasGesture() && !r.isRedirect) return true
                 if (scheme == "intent") {
@@ -107,7 +160,8 @@ object Web {
                 if (!isReload) {
                     t.url = url
                     t.pageHost = Address.host(url)
-                    Store.visit(view.context, url, view.title)
+                    if (t.remembers) Store.visit(view.context, url, view.title)
+                    else if (t.isPrivate) Private.went(view.context, url)
                 }
             }
 
@@ -127,13 +181,13 @@ object Web {
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (title.isNullOrBlank()) return
                 t.title = title
-                view.url?.let { Store.titled(view.context, it, title) }
+                if (t.remembers) view.url?.let { Store.titled(view.context, it, title) }
                 host.titled(t)
             }
             override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
                 if (icon == null) return
                 t.icon = icon
-                view.url?.let { Store.iconFor(view.context, it, icon) }
+                if (t.remembers) view.url?.let { Store.iconFor(view.context, it, icon) }
                 host.iconed(t)
             }
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, msg: Message): Boolean {
@@ -168,13 +222,18 @@ object Web {
     /** Whether trackers are kept away now (read on WebView's thread). */
     @Volatile var blocking = true
 
-    /** Settings that can change while a tab is open: text size, dark pages, cookies, desktop. */
-    fun apply(w: WebView, t: Tab, prefs: Prefs) {
+    /**
+     * Settings that can change while a tab is open: text size, dark pages, cookies, desktop; what you set for
+     * the site of [url] (or the tab's own page) in This site goes over Settings'.
+     */
+    fun apply(w: WebView, t: Tab, prefs: Prefs, url: String = t.url) {
+        val site = Sites.of(w.context, Address.host(url))
         val s = w.settings
-        s.textZoom = prefs.textZoom
+        s.textZoom = (prefs.textZoom + site.zoom).coerceIn(50, 250)
         s.isAlgorithmicDarkeningAllowed = prefs.darkPages
-        s.userAgentString = if (t.desktop) DESKTOP else mobileAgent
-        CookieManager.getInstance().setAcceptThirdPartyCookies(w, prefs.thirdPartyCookies)
+        val agent = if (t.desktop || site.desktop) DESKTOP else mobileAgent
+        if (s.userAgentString != agent) s.userAgentString = agent
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, site.cookies ?: prefs.thirdPartyCookies)
         blocking = prefs.blockTrackers
     }
 }

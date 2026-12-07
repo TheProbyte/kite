@@ -33,7 +33,9 @@ object Help {
     val GESTURES = listOf(
         "Slide the address" to "Left or right along the address in the dock: the next tab or the one before",
         "Hold the address" to "Copy or share the page's link, change it, or go to what's copied",
-        "Hold a link or a picture" to "Open it in a new tab or behind this one, copy or share it, save a picture",
+        "Hold a link or a picture" to "Peek at it over this page, open it in a new tab or behind this one, copy or share it, save a picture",
+        "Pull past the top of a page" to "Reloads it: let go once the circle lights (Settings › Pages)",
+        "Hold the line" to "The thin line at the bottom takes you back to the top of the page",
         "Flick the dock down" to "It melts into the thin line at the bottom; it also melts by itself after a few seconds (Settings › Pages)",
         "Tap the line" to "The thin line at the bottom brings the dock back up, as does scrolling up a little",
         "Hold a favorite" to "Open it in a new tab, copy its link, or take it out",

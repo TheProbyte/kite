@@ -48,16 +48,17 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     fun set(t: Tab?) {
         val url = t?.url.orEmpty()
         text = when {
-            t == null || t.blank -> "Search or type an address"
+            t == null || t.blank -> if (t?.isPrivate == true) "Private: search or type an address" else "Search or type an address"
             else -> Address.shown(url)
         }
         lead = when {
+            t != null && t.isPrivate -> Glyphs.G.EYE
             t == null || t.blank -> Glyphs.G.SEARCH
             Address.searchedFor(url) != null -> Glyphs.G.SEARCH
             Address.secure(url) -> Glyphs.G.LOCK
             else -> Glyphs.G.GLOBE
         }
-        leadColor = if (t != null && !t.blank && !Address.secure(url) && url.startsWith("http:")) Retro.BRICK else Retro.DIM
+        leadColor = if (t != null && !t.blank && !Address.secure(url) && url.startsWith("http:")) Retro.BRICK else if (t?.isPrivate == true) Retro.TEAL else Retro.DIM
         words.color = if (t == null || t.blank) Retro.DIM else Retro.INK
         val p = t?.progress ?: 100
         val nowLoading = t != null && !t.blank && p < 100
@@ -304,5 +305,33 @@ class ReadLine(ctx: Context) : View(ctx) {
         val x = (width - tw - 18 * d) / 2f
         Glyphs.draw(c, if (warn) Glyphs.G.GLOBE else Glyphs.G.LOCK, x + 6 * d, cy, 13 * d, ink)
         c.drawText(text, 0, text.length, x + 18 * d, cy + words.textSize * 0.35f, words)
+    }
+}
+
+/**
+ * Pull to reload: a small glass circle that comes down from the top of the page with the finger, its arrow
+ * turning as it goes; past the line it lights mustard, and let go there the page reloads.
+ */
+class PullDot(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(Retro.SHEET, 0.96f) }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d; color = Retro.withAlpha(Retro.INK, 0.14f) }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** How far to the line, 0 to 1 (more is past it). */
+    var k = 0f
+        set(v) { field = v; invalidate() }
+
+    override fun onMeasure(w: Int, h: Int) { val s = (44 * d).toInt(); setMeasuredDimension(s, s) }
+
+    override fun onDraw(c: Canvas) {
+        val r = width / 2f - d
+        c.drawCircle(width / 2f, height / 2f, r, fill)
+        c.drawCircle(width / 2f, height / 2f, r, edge)
+        ink.color = if (k >= 1f) Retro.MUSTARD else Retro.withAlpha(Retro.INK, 0.45f + 0.4f * k.coerceIn(0f, 1f))
+        ink.strokeWidth = 0f
+        c.save()
+        c.rotate(-200f + 200f * k.coerceIn(0f, 1.2f), width / 2f, height / 2f)
+        Glyphs.draw(c, Glyphs.G.RELOAD, width / 2f, height / 2f, 18 * d, ink)
+        c.restore()
     }
 }

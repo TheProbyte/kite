@@ -30,6 +30,13 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- Read aloud: the phone's own voice. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- Kite's siblings: Send to Notes, and downloads shown in Crate. -->
+        <package android:name="com.theprobyte.notes" />
+        <package android:name="com.theprobyte.files" />
     </queries>
 
     <application
