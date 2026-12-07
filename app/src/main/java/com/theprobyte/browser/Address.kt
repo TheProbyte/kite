@@ -116,10 +116,62 @@ object Address {
         return host(url).ifEmpty { url.orEmpty() }
     }
 
-    /** Two letters for a site's tile when it has no icon: "github.com" → "Gi", "news.ycombinator.com" → "Yc". */
-    fun initials(url: String?): String {
+    private val SEPARATORS = Regex("\\s+[·|•–—-]\\s+|:\\s+")
+    private val BORING = setOf("home", "homepage", "home page", "welcome", "official site", "official website", "index", "untitled", "start")
+    private val SMALL_WORDS = setOf("the", "a", "an", "of", "and")
+
+    /** A title cut at its separators ("Cedar Ridge loop · Trailbook" → "Cedar Ridge loop", "Trailbook"). */
+    fun titleParts(title: String?): List<String> = title.orEmpty().split(SEPARATORS).map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun squash(s: String) = s.lowercase().replace("&", "and").filter { it.isLetterOrDigit() }
+
+    /** The part of a title that names its site ("Sermons · North Point Community Church" on northpoint.org), or null. */
+    fun siteName(title: String?, url: String?): String? {
+        val label = squash(site(host(url)).substringBefore('.'))
+        if (label.isEmpty()) return null
+        return titleParts(title).firstOrNull { p ->
+            val q = squash(p)
+            q.isNotEmpty() && (q == label || q.startsWith(label) || (q.length >= 4 && label.startsWith(q)))
+        }
+    }
+
+    /** The site's own name, as well as it can be told: from the title, else its address ("trailbook.example" → "Trailbook"). */
+    fun siteTitle(title: String?, url: String?): String {
+        siteName(title, url)?.let { return it }
+        val s = site(host(url)).substringBefore('.')
+        return if (s.isEmpty()) host(url).ifEmpty { url.orEmpty() } else s.replaceFirstChar { it.uppercase() }
+    }
+
+    /**
+     * A tab's name, short and clear: what was searched, or its title without the site's name, a home page's
+     * boilerplate or a long tail ("Slow sourdough, start to finish · Kettle & Crumb" → "Slow sourdough"); a site's
+     * front page is the site's name.
+     */
+    fun shortName(title: String?, url: String?): String {
+        if (url != null) searchedFor(url)?.let { q -> return cap(q, 6) }
+        val site = siteName(title, url)
+        val parts = titleParts(title).filter { it != site && !it.startsWith("http") }
+        val first = parts.firstOrNull { it.lowercase() !in BORING } ?: return siteTitle(title, url)
+        // A long title's first clause, when it says enough on its own.
+        val clause = first.substringBefore(", ").trim()
+        val pick = if (clause != first && clause.split(' ').size >= 2 && first.split(' ').size > 4) clause else first
+        return cap(pick, 6)
+    }
+
+    private fun cap(s: String, words: Int): String {
+        val w = s.trim().split(Regex("\\s+"))
+        return if (w.size <= words) s.trim() else w.take(words).joinToString(" ").trimEnd(',', ';', ':', '-', '–', '—')
+    }
+
+    /**
+     * A site's monogram when it has no icon: the first letters of its name's first two words when its title names it
+     * in words ("North Point Community Church" → "NP", "Kettle & Crumb" → "KC"), else its first letter alone ("Y").
+     */
+    fun initials(url: String?, title: String? = null): String {
+        val words = siteName(title, url)?.split(' ', '-', '&', '.')?.filter { it.isNotEmpty() && it.first().isLetterOrDigit() && it.lowercase() !in SMALL_WORDS }
+        if (words != null && words.size >= 2) return "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
         val s = site(host(url)).substringBefore('.')
         if (s.isEmpty()) return "?"
-        return s.take(1).uppercase() + s.drop(1).take(1)
+        return s.take(1).uppercase()
     }
 }

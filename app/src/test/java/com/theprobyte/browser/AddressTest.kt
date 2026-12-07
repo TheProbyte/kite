@@ -48,7 +48,21 @@ class AddressTest {
         assertEquals("example.com", Address.shown("https://example.com/page?q=cats"))
         assertEquals("Trailbook", Address.name("Trailbook", "https://trailbook.example/"))
         assertEquals("trailbook.example", Address.name("", "https://trailbook.example/"))
-        assertEquals("Tr", Address.initials("https://www.trailbook.example/x"))
+        assertEquals("T", Address.initials("https://www.trailbook.example/x"))
+        assertEquals("NP", Address.initials("https://northpoint.org/", "Sermons · North Point Community Church"))
+        assertEquals("KC", Address.initials("https://kettleandcrumb.example/", "Kettle & Crumb"))
+        assertEquals("Y", Address.initials("https://www.youtube.com/", "YouTube"))
+    }
+
+    @Test fun shortClearNames() {
+        assertEquals("Slow sourdough", Address.shortName("Slow sourdough, start to finish · Kettle & Crumb", "https://kettleandcrumb.example/sourdough"))
+        assertEquals("Cedar Ridge loop", Address.shortName("Cedar Ridge loop · Trailbook", "https://trailbook.example/ridge-loop"))
+        assertEquals("YouTube", Address.shortName("YouTube", "https://www.youtube.com/"))
+        assertEquals("North Point Community Church", Address.shortName("Home | North Point Community Church", "https://northpoint.org/"))
+        assertEquals("Trailbook", Address.shortName("", "https://trailbook.example/"))
+        assertEquals("cats and dogs", Address.shortName("cats and dogs - Search", "https://www.bing.com/search?q=cats+and+dogs"))
+        assertEquals("How to fold a paper kite", Address.shortName("How to fold a paper kite that flies far – Paper Things", "https://paperthings.example/kite"))
+        assertEquals("Kettle & Crumb", Address.siteTitle("Slow sourdough · Kettle & Crumb", "https://kettleandcrumb.example/"))
     }
 
     @Test fun theComputersVersion() {

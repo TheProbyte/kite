@@ -252,10 +252,13 @@ class SiteTile(ctx: Context, private val sizeDp: Float = 56f) : View(ctx) {
     private val r = RectF()
     private var icon: Bitmap? = null
     private var url: String? = null
+    private var title: String? = null
 
-    fun set(url: String?, icon: Bitmap?) {
+    /** The site at [url]; its [title] tells its name's words for the letters ("North Point Community Church": NP). */
+    fun set(url: String?, icon: Bitmap?, title: String? = null) {
         this.icon = icon?.takeIf { it.width >= 16 }
         this.url = url
+        this.title = title
         invalidate()
     }
 
@@ -263,7 +266,7 @@ class SiteTile(ctx: Context, private val sizeDp: Float = 56f) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         r.set(0f, 0f, width.toFloat(), height.toFloat())
-        art.draw(c, r, width * 0.29f, icon, url)
+        art.draw(c, r, width * 0.29f, icon, url, title)
     }
 }
 
@@ -290,7 +293,7 @@ class MarkArt(private val d: Float) {
     private val clip = android.graphics.Path()
     private val inner = RectF()
 
-    fun draw(c: Canvas, r: RectF, radius: Float, icon: Bitmap?, url: String?) {
+    fun draw(c: Canvas, r: RectF, radius: Float, icon: Bitmap?, url: String?, title: String? = null) {
         clip.reset()
         clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
         c.save()
@@ -313,9 +316,10 @@ class MarkArt(private val d: Float) {
             val tone = Retro.RING[(site.hashCode() and 0x7fffffff) % Retro.RING.size]
             fill.color = Retro.blend(Retro.SHEET, tone, 0.22f)
             c.drawRect(r, fill)
-            letters.textSize = r.width() * 0.36f
+            val two = Address.initials(url, title)
+            letters.textSize = r.width() * (if (two.length > 1) 0.34f else 0.42f)
             letters.color = Retro.blend(tone, Retro.INK, 0.25f)
-            c.drawText(Address.initials(url), r.centerX(), r.centerY() + letters.textSize * 0.35f, letters)
+            c.drawText(two, r.centerX(), r.centerY() + letters.textSize * 0.35f, letters)
         }
         // The pane of glass over it: light across the top, a little shade at the foot.
         m.setScale(1f, r.height()); m.postTranslate(0f, r.top)

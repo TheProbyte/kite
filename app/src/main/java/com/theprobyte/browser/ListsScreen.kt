@@ -133,7 +133,7 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
         r.gravity = Gravity.CENTER_VERTICAL
         r.setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
         val t = SiteTile(context, 38f)
-        t.set(it.url, it.icon)
+        t.set(it.url, it.icon, it.title)
         r.addView(t, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (12 * d).toInt() })
         val col = Ui.vbox(context)
         col.addView(Ui.text(context, it.title.ifEmpty { Address.host(it.url) }, 15f).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })

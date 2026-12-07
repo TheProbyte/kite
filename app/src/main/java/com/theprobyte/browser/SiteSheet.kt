@@ -27,7 +27,7 @@ class SiteSheet(private val browser: BrowserScreen, private val t: Tab) : Sheet(
         val head = Ui.hbox(context)
         head.gravity = Gravity.CENTER_VERTICAL
         val tile = SiteTile(context, 44f)
-        tile.set(t.url, t.icon)
+        tile.set(t.url, t.icon, t.title)
         head.addView(tile)
         val words = Ui.vbox(context)
         words.addView(Ui.text(context, name, 19f, Fonts.display, Retro.INK).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })

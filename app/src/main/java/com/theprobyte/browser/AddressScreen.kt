@@ -133,7 +133,7 @@ class AddressScreen(host: MainActivity, private val browser: BrowserScreen, star
         r.gravity = Gravity.CENTER_VERTICAL
         r.setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
         val t = SiteTile(context, 38f)
-        t.set(url, icon)
+        t.set(url, icon, title)
         r.addView(t, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = (12 * d).toInt() })
         val col = Ui.vbox(context)
         col.addView(Ui.text(context, title, 15f).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })

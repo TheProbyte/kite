@@ -108,7 +108,7 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
             .maxByOrNull { it.seenAt }
         carryTab = t
         if (t == null) { carry.visibility = View.GONE; return }
-        carryTile.set(t.url, t.icon)
+        carryTile.set(t.url, t.icon, t.title)
         carryTitle.text = t.name
         carrySub.text = "${(t.read * 100).toInt()}% read · ${Address.site(Address.host(t.url))}"
         carry.contentDescription = "Carry on reading ${t.name}"
@@ -119,7 +119,7 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
         val v = Ui.vbox(context)
         v.gravity = Gravity.CENTER_HORIZONTAL
         val t = SiteTile(context, 58f)
-        t.set(f.url, f.icon)
+        t.set(f.url, f.icon, f.title)
         v.addView(t)
         v.addView(Ui.text(context, f.title.ifEmpty { Address.host(f.url) }, 12.5f, Fonts.body, Retro.INK).apply {
             isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER
