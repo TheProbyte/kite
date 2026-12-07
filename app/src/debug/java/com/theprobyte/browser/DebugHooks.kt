@@ -58,7 +58,7 @@ object DebugHooks {
         Outside.demo = when (shot) { "newtab_rain" -> Outside.Kind.RAIN; "newtab_snow" -> Outside.Kind.SNOW; else -> null }
         when (shot) {
             "newtab", "newtab_rain", "newtab_snow" -> { tabs(3); browser(a) }
-            "page_color" -> { tabs(2); browser(a) }
+            "page_color" -> { tabs(0); browser(a) }
             "page" -> { tabs(0); browser(a) }
             "page_dark" -> { tabs(2); browser(a) }
             "page_reading" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500) }
