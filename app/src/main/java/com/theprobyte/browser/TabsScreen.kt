@@ -42,8 +42,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val title = Ui.title(context, "", 30f)
     private val sub = Ui.text(context, "", 14f, Fonts.body, Retro.DIM)
     /** A tab making sound; swiped sideways, it's put away until the tabs are opened again. */
-    private val playing = SwipeAway(context) { soundPut = true }
+    private val playing = SwipeAway(context) { soundPut = true; hidePlaying(faded = true) }
     private var soundPut = false
+    /** The tab the sound row is for. */
+    private var playingTab: Tab? = null
+    private var playingRun: Motion.Runner? = null
+    private val head = Ui.vbox(context)
     // One line, always: a long name is cut short rather than pushing everything above it up as you slide.
     private val name = Ui.text(context, "", 21f, Fonts.display, Retro.INK).apply { gravity = Gravity.CENTER; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END }
     private val where = Ui.text(context, "", 13f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER; fontFeatureSettings = "tnum"; isSingleLine = true }
@@ -78,7 +82,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         // Nothing of its own behind it: until it has come in, the page under it shows through.
         background = null
         addView(behind, LayoutParams(Ui.MATCH, Ui.MATCH))
-        val head = Ui.vbox(context)
         head.setPadding((6 * d).toInt(), (28 * d).toInt(), 0, (10 * d).toInt())
         head.addView(title)
         head.addView(sub, Ui.lp(top = (2 * d).toInt()))
@@ -577,6 +580,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private fun closeOne(t: Tab) {
         Buzz.buzz(this, Buzz.Kind.TICK)
         browser.close(t)
+        // Its sound goes with it.
+        if (playingTab === t) hidePlaying()
         if (Tabs.all.none { it.isPrivate } && privateSide) privateSide = false
         build(false)
     }
@@ -615,7 +620,29 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         }
     }
 
+    /**
+     * The sound row going: it fades (unless a swipe already took it away), then the tabs above it slide down into
+     * its room together, never jumping.
+     */
+    private fun hidePlaying(faded: Boolean = false) {
+        playingTab = null
+        playingRun?.cancel(); playingRun = null
+        if (playing.visibility != View.VISIBLE) return
+        val gone = {
+            Motion.flip(listOf(head, name, where, ride, sides, foot)) {
+                playing.visibility = View.GONE
+                playing.translationX = 0f
+                playing.alpha = 1f
+            }
+        }
+        if (faded || !Motion.on) { gone(); return }
+        val s = Motion.text(playing.alpha)
+        s.to(0f)
+        playingRun = Motion.run(playing, s, { a -> playing.alpha = a.coerceIn(0f, 1f) }) { playingRun = null; gone() }
+    }
+
     private fun showPlaying(t: Tab, state: String) {
+        playingTab = t
         playing.removeAllViews()
         playing.background = Glass(22 * d, d, null, Glass.Depth.PANEL)
         playing.gravity = Gravity.CENTER_VERTICAL
@@ -652,7 +679,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         playing.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); host.pop(); browser.select(Tabs.all.indexOf(t)) }
         Ui.pressable(playing, 0.98f)
         say()
-        Motion.show(playing, true)
+        Motion.flip(listOf(head, name, where, ride, sides, foot)) { Motion.show(playing, true) }
     }
 
     companion object {
@@ -812,7 +839,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
 /**
  * A row that can be swiped sideways off the screen (the tab making sound): it follows the finger, fading, and let
- * go far enough (or flicked) it carries on out and is gone ([onGone]); else it springs back. Taps still reach it
+ * go far enough (or flicked) it carries on out and [onGone] takes it away; else it springs back. Taps still reach it
  * and its buttons.
  */
 class SwipeAway(ctx: Context, private val onGone: () -> Unit) : LinearLayout(ctx) {
@@ -892,7 +919,8 @@ class SwipeAway(ctx: Context, private val onGone: () -> Unit) : LinearLayout(ctx
         s.to(to)
         run = Motion.run(this, s, { follow(it) }) {
             run = null
-            if (gone) { visibility = GONE; translationX = 0f; alpha = 1f; onGone() }
+            // Gone: the owner takes the row out (and lets what's around it close the gap smoothly).
+            if (gone) onGone()
         }
     }
 }
