@@ -1067,7 +1067,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val js = readerJs ?: try { context.assets.open("reader.js").bufferedReader().use { it.readText() } } catch (e: Exception) { null }.also { readerJs = it } ?: return
         w.evaluateJavascript(js) { raw ->
             val a = Reader.parse(raw)
-            if (a == null) host.note("This page has no article to read")
+            if (a == null) host.note("Too few words on this page to read")
             else host.push(ReaderScreen(host, a, t.url))
         }
     }
