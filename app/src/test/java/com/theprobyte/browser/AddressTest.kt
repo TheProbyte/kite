@@ -50,4 +50,12 @@ class AddressTest {
         assertEquals("trailbook.example", Address.name("", "https://trailbook.example/"))
         assertEquals("Tr", Address.initials("https://www.trailbook.example/x"))
     }
+
+    @Test fun theComputersVersion() {
+        assertEquals("https://www.example.com/a?b=1", Address.desktopUrl("https://m.example.com/a?b=1"))
+        assertEquals("https://www.example.com/", Address.desktopUrl("https://mobile.example.com/"))
+        assertEquals("https://en.wikipedia.org/wiki/Kite", Address.desktopUrl("https://en.m.wikipedia.org/wiki/Kite"))
+        assertEquals("https://example.com/m.html", Address.desktopUrl("https://example.com/m.html"))
+        assertEquals("https://m.com/", Address.desktopUrl("https://m.com/"))
+    }
 }

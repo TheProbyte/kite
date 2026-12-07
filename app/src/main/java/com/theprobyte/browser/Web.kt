@@ -85,6 +85,21 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
 
 /** Makes each tab's WebView, set up the same way every time. */
 object Web {
+    /** Whether [t] asks for the computer's version of its page (the tab's switch, or This site's always). */
+    fun desktop(ctx: Context, t: Tab, url: String = t.url): Boolean = t.desktop || Sites.of(ctx, Address.host(url)).desktop
+
+    /**
+     * Desktop site, beyond the computer's name for itself: a page laid out for any width gets a computer's (1100 px,
+     * shown whole and zoomed out, as a computer would), and it isn't told the screen is touched. Kept up as the page
+     * changes its own viewport.
+     */
+    const val WIDE = "(function(){if(window.__kiteWide)return;window.__kiteWide=1;var c='width=1100';" +
+        "function fix(){var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name=viewport]');" +
+        "if(!m){m=document.createElement('meta');m.name='viewport';h.appendChild(m);}if(m.content!==c)m.content=c;}" +
+        "fix();try{new MutationObserver(fix).observe(document.head||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});}catch(e){}" +
+        "try{Object.defineProperty(navigator,'maxTouchPoints',{get:function(){return 0}});}catch(e){}" +
+        "try{Object.defineProperty(navigator,'userAgentData',{get:function(){return undefined}});}catch(e){}})()"
+
     /** Desktop Chrome, for Desktop site. */
     private const val DESKTOP = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private var mobileAgent: String? = null
@@ -153,9 +168,15 @@ object Web {
                 host.started(t)
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                // As early as the page can be reached: a computer's width for Desktop site.
+                if (desktop(view.context, t, url)) view.evaluateJavascript(WIDE, null)
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 t.url = url
                 if (!view.title.isNullOrEmpty()) t.title = view.title!!
+                if (desktop(view.context, t, url)) view.evaluateJavascript(WIDE, null)
                 host.finished(t)
             }
 

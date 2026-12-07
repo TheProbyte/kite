@@ -1084,7 +1084,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }
         val rows = ArrayList<MenuPop.Row>()
         rows.add(MenuPop.Row("New tab", Glyphs.G.PLUS) { newTab() })
-        rows.add(MenuPop.Row("Private", Glyphs.G.EYE, color = Retro.TEAL) { newTab(isPrivate = true); host.note("Private: kept out of history, and its sites forgotten when it closes") })
+        // The computer's version of the page, or the phone's again (a private tab is on the tabs page's + and more).
+        if (page) {
+            val wide = Web.desktop(context, t)
+            rows.add(MenuPop.Row(if (wide) "Mobile site" else "Desktop site", if (wide) Glyphs.G.PHONE else Glyphs.G.DESKTOP, on = wide) { desktopSite(t, !wide) })
+        } else rows.add(MenuPop.Row("Private", Glyphs.G.EYE, color = Retro.TEAL) { newTab(isPrivate = true); host.note("Private: kept out of history, and its sites forgotten when it closes") })
         rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR) { host.push(ListsScreen(host, this, ListsScreen.Kind.FAVORITES)) })
         rows.add(MenuPop.Row("History", Glyphs.G.HISTORY) { host.push(ListsScreen(host, this, ListsScreen.Kind.HISTORY)) })
         rows.add(MenuPop.Row("Downloads", Glyphs.G.DOWNLOAD) { downloads() })
@@ -1099,6 +1103,22 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 emptyList(), if (secure) Retro.TEAL else Retro.BRICK)
         } else null
         return MenuPop(context, menuButton, rows, { host.note(it) }, tiles = tiles, header = head, grid = true).also { it.open(this) }
+    }
+
+    /** This tab's page as a computer gets it ([on]), or as a phone does again: asked for afresh. */
+    private fun desktopSite(t: Tab, on: Boolean) {
+        val w = t.web ?: return
+        t.desktop = on
+        // Off: This site's always is turned off too, or the switch would do nothing.
+        if (!on) Sites.of(context, Address.host(t.url)).let { s -> if (s.desktop) { s.desktop = false; Sites.keep(context, Address.host(t.url), s) } }
+        Web.apply(w, t, prefs)
+        Buzz.buzz(this, Buzz.Kind.TICK)
+        host.note(if (on) "Desktop site: the computer's version" else "Mobile site again")
+        // A phone-only address (m.example.com) goes to the site's main one for the computer's version.
+        val url = t.url
+        val wide = if (on) Address.desktopUrl(url) else url
+        if (wide != url) w.loadUrl(wide) else w.reload()
+        Tabs.save(context)
     }
 
     private fun favorite(t: Tab) {

@@ -91,6 +91,24 @@ object Address {
         return parts.takeLast(if (short) 3 else 2).joinToString(".")
     }
 
+    /**
+     * The computer's version of a phone-only address: "m.example.com" or "mobile.example.com" to "www.example.com",
+     * "en.m.wikipedia.org" to "en.wikipedia.org". Anything else comes back as it was.
+     */
+    fun desktopUrl(url: String): String {
+        val u = try { URI(url) } catch (e: Exception) { return url }
+        val h = u.host ?: return url
+        val low = h.lowercase()
+        val to = when {
+            low.startsWith("m.") && low.count { it == '.' } >= 2 -> "www." + h.substring(2)
+            low.startsWith("mobile.") && low.count { it == '.' } >= 2 -> "www." + h.substring(7)
+            low.contains(".m.") -> h.replaceFirst(Regex("\\.m\\.", RegexOption.IGNORE_CASE), ".")
+            else -> return url
+        }
+        val at = url.indexOf(h)
+        return if (at < 0) url else url.substring(0, at) + to + url.substring(at + h.length)
+    }
+
     /** A page's name for its tab and history: its title, else its host, else the address. */
     fun name(title: String?, url: String?): String {
         val t = title?.trim().orEmpty()

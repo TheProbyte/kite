@@ -24,7 +24,7 @@ object Glyphs {
         CHECKLIST, IMAGE, MIC, BELL, PALETTE, PIN, PIN_FILLED, ARCHIVE, UNARCHIVE, LABEL, SHARE, PLAY, PAUSE, STOP, GRID, ROWS,
         TEXT, TYPE, CAMERA, DOWNLOAD, CLOCK, ROTATE, CROP, UNDO, REDO, PEN, ERASER, LAYERS, WIDTH, BRUSH, LASSO, LOCK_OPEN, FIND, HISTORY, QUOTE, HEADING, RULE, UNTICK,
         TRIM, SORT, GRIP, CALENDAR, PANEL, OPEN, MENU, SPARKLE, SHADE, CAPSULE, PILE,
-        TIMER, STOPWATCH, VIBRATE, SUN, MOON, SKIP, SNOOZE, FLAG, MUSIC, FORWARD, RELOAD, SHIELD, TABS }
+        TIMER, STOPWATCH, VIBRATE, SUN, MOON, SKIP, SNOOZE, FLAG, MUSIC, FORWARD, RELOAD, SHIELD, TABS, PHONE, DESKTOP }
 
     private val path = Path()
     private val r = RectF()
@@ -32,6 +32,7 @@ object Glyphs {
     /** What a button showing [g] alone is called aloud (TalkBack), when it isn't given a name of its own. */
     fun said(g: G): String = when (g) {
         G.FORWARD -> "Forward"; G.RELOAD -> "Reload"; G.SHIELD -> "Trackers"; G.TABS -> "Tabs"
+        G.PHONE -> "Mobile site"; G.DESKTOP -> "Desktop site"
         G.BACK -> "Back"; G.PLUS -> "New"; G.MINUS -> "Less"; G.GEAR -> "Settings"; G.SEARCH -> "Search"
         G.CLOSE -> "Close"; G.UNDO -> "Undo"; G.REDO -> "Redo"; G.TRASH -> "Trash"; G.CHECK -> "Done"
         G.MORE -> "More"; G.MENU -> "Menu"; G.PLAY -> "Play"; G.PAUSE -> "Pause"; G.STOP -> "Stop"
@@ -96,6 +97,10 @@ object Glyphs {
                 r.set(x(5f), y(8f), x(16f), y(19f)); c.drawRoundRect(r, 2.5f * s, 2.5f * s, p)
                 line(8f, 5f, 16.5f, 5f); line(19f, 7.5f, 19f, 16f)
             }
+            // A phone standing up, its speaker slot at the top.
+            G.PHONE -> { rect(7f, 3.5f, 17f, 20.5f, 2.5f); line(10.8f, 6.5f, 13.2f, 6.5f) }
+            // A screen on a stand.
+            G.DESKTOP -> { rect(3.5f, 4.5f, 20.5f, 15.5f, 2f); line(12f, 15.5f, 12f, 19.5f); line(8.5f, 19.5f, 15.5f, 19.5f) }
             G.PLUS -> { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f) }
             G.MINUS -> line(5f, 12f, 19f, 12f)
             G.CLOSE -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }

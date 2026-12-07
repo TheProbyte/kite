@@ -86,6 +86,7 @@ object Tabs {
                     tab.read = t.optDouble("read", 0.0).toFloat().coerceIn(0f, 1f)
                     tab.resume = tab.read > 0.02f
                     t.optString("shot").takeIf { Shots.okKey(it) }?.let { tab.key = it }
+                    tab.desktop = t.optBoolean("desktop", false)
                     all.add(tab)
                 }
                 current = o.optInt("current", 0)
@@ -105,6 +106,7 @@ object Tabs {
             if (t.seenAt > 0) put("seen", t.seenAt)
             if (t.read > 0.02f) put("read", (t.read * 1000).toInt() / 1000.0)
             if (!t.blank) put("shot", t.key)
+            if (t.desktop) put("desktop", true)
         })
         val at = kept.indexOf(now).let { if (it >= 0) it else kept.indexOfLast { all.indexOf(it) < current }.coerceAtLeast(0) }
         val text = JSONObject().put("tabs", a).put("current", at).toString()
