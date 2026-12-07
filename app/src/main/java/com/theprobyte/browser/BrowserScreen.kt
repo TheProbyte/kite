@@ -504,7 +504,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val old = shownWeb
         val web = if (t.blank) null else (t.web ?: makeWeb(t))
         if (old !== web) {
-            old?.let { it.onPause(); stage.removeView(it) }
+            // Only the page on screen draws ahead of where you are (smoother quick scrolling); the rest keep no extra.
+            old?.let { it.settings.offscreenPreRaster = false; it.onPause(); stage.removeView(it) }
             if (web != null) {
                 (web.parent as? android.view.ViewGroup)?.removeView(web)
                 stage.addView(web, 0, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -535,6 +536,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     private fun makeWeb(t: Tab, loadNow: Boolean = true): WebView {
+                web.settings.offscreenPreRaster = true
         val w = Web.make(context, t, this)
         w.pullable = prefs.pullReload
         w.onPull = { px -> if (w === shownWeb) pulling(px) }

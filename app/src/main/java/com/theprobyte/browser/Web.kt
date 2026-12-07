@@ -94,6 +94,8 @@ object Web {
         val w = KiteWeb(ctx)
         val prefs = KiteApp.prefs(ctx)
         w.setBackgroundColor(Retro.BG)
+        // The tab on screen gets the phone's attention; one out of sight gives it up (Android may let it rest).
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         w.isVerticalScrollBarEnabled = false
         w.overScrollMode = View.OVER_SCROLL_NEVER
         val s = w.settings
@@ -116,6 +118,7 @@ object Web {
         apply(w, t, prefs)
         CookieManager.getInstance().setAcceptCookie(true)
 
+        val told = java.util.concurrent.atomic.AtomicBoolean()
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest): Boolean {
                 val url = r.url
@@ -171,7 +174,8 @@ object Web {
                 val h = r.url.host ?: return null
                 if (!Trackers.blocks(h, t.pageHost)) return null
                 t.blocked++
-                view.post { host.blockedMore(t) }
+                // A page asking for a hundred trackers tells the main thread once a frame, not a hundred times.
+                if (told.compareAndSet(false, true)) view.postOnAnimation { told.set(false); host.blockedMore(t) }
                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
             }
         }
