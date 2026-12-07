@@ -208,7 +208,7 @@ class LoadGlow(private val d: Float) {
     /** Over [r] (rounded by [radius]): loaded [k] of the way (0 to 1), shown at [alpha], at [nowMs]. */
     fun draw(c: Canvas, r: RectF, radius: Float, k: Float, alpha: Float, nowMs: Long) {
         val a = alpha.coerceIn(0f, 1f)
-        if (!Probe.glow || a <= 0f || r.width() <= 0f || r.height() <= 0f) return
+        if (a <= 0f || r.width() <= 0f || r.height() <= 0f) return
         // Each light is the glass's own rounded shape filled with its gradient: nothing is cut to a path (a rounded
         // cut, redrawn while it loads, stopped the emulator the screenshots are taken on).
         val fx = r.left + r.width() * k.coerceIn(0f, 1f)
@@ -291,7 +291,6 @@ class MarkArt(private val d: Float) {
     private val inner = RectF()
 
     fun draw(c: Canvas, r: RectF, radius: Float, icon: Bitmap?, url: String?) {
-        if (!Probe.tiles) { fill.color = Retro.SHEET; c.drawRect(r, fill); return }
         clip.reset()
         clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
         c.save()
@@ -441,7 +440,7 @@ class ReadLine(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
-        if (!Probe.fade || lit <= 0.01f) return
+        if (lit <= 0.01f) return
         val h = height.toFloat()
         val foot = h - inset
         // The fade: clear at the top, deepening to the house background by the words, solid over the navigation bar.

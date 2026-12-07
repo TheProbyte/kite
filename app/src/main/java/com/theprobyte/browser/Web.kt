@@ -214,7 +214,7 @@ object Web {
             override fun onReceivedTouchIconUrl(view: WebView, url: String?, precomposed: Boolean) {
                 // The site's big icon, for a sharp logo on its tile (its own site only; never private).
                 val page = view.url ?: return
-                if (url == null || !t.remembers || !Probe.icons) return
+                if (url == null || !t.remembers) return
                 if ((t.icon?.width ?: 0) >= 96) return
                 TouchIcons.fetch(url, page) { b ->
                     if ((t.icon?.width ?: 0) >= b.width) return@fetch

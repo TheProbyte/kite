@@ -45,31 +45,6 @@ object DebugHooks {
     private fun go(a: MainActivity, shot: String) {
         // The biggest tab cards only for their own shot (the setting is kept between shots).
         KiteApp.prefs(a).tabSize = if (shot == "tabs_big") 2 else 0
-        if (shot.startsWith("off_")) {
-            // Switches stay as set for the shots after it (the same process).
-            val off = shot.removePrefix("off_")
-            val all = off != "all"
-            Probe.glow = all && off != "glow"; Probe.icons = all && off != "icons"; Probe.thumb = all && off != "thumb"
-            Probe.fade = all && off != "fade"; Probe.edge = all && off != "edge"; Probe.tiles = all && off != "tiles"
-            Tabs.useDemo(listOf(Tabs.make()), 0); browser(a)
-            return
-        }
-        if (shot.startsWith("pm_")) {
-            val off = shot.removePrefix("pm_")
-            val all = off != "none"
-            Probe.glow = all && off != "glow"; Probe.icons = all && off != "icons"; Probe.thumb = all && off != "thumb"
-            Probe.fade = all && off != "fade"; Probe.edge = all && off != "edge"
-            tabs(1); val b = browser(a); b.postDelayed({ b.demoLinkMenu() }, 2500)
-            return
-        }
-        if (shot.startsWith("probe")) {
-            Probe.glow = shot == "probe_glow" || shot == "probe_all"
-            Probe.icons = shot == "probe_icons" || shot == "probe_all"
-            Probe.thumb = shot == "probe_thumb" || shot == "probe_all"
-            Probe.fade = shot == "probe_fade" || shot == "probe_all"
-            tabs(0); browser(a)
-            return
-        }
         when (shot) {
             "newtab" -> { tabs(3); browser(a) }
             "page" -> { tabs(0); browser(a) }
