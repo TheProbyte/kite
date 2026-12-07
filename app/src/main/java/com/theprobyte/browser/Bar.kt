@@ -426,7 +426,7 @@ class ReadLine(ctx: Context) : View(ctx) {
     private val clock = Motion.Clock()
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.6f * resources.displayMetrics.density }
     private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.mono; textSize = 12.5f * resources.displayMetrics.density }
-    /** The navigation bar under it (the fade is solid there, and its words stay above). */
+    /** The navigation bar under it (the fade is deepest there, and its words stay above). */
     var inset = 0
         set(v) { if (field != v) { field = v; fadeFor = -1; invalidate() } }
     /** How clearly it shows: nothing while the dock is up over it, all of it once the dock has melted. */
@@ -483,20 +483,21 @@ class ReadLine(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
-        if (lit <= 0.01f) return
         val h = height.toFloat()
         val foot = h - inset
-        // The fade: clear at the top, deepening to the house background by the words, solid over the navigation bar.
+        // The fade: clear at the top, deepening to the house background by the words and over the navigation bar,
+        // where the page still shows faintly through it (no edge anywhere). It's there under a dock that's up too.
         if (fadeFor != height || fadeTone != Retro.BG) {
             fadeFor = height; fadeTone = Retro.BG
             val bg = Retro.BG
             val s = (foot / h).coerceIn(0.05f, 1f)
             fadePaint.shader = LinearGradient(0f, 0f, 0f, h,
-                intArrayOf(Retro.withAlpha(bg, 0f), Retro.withAlpha(bg, 0.28f), Retro.withAlpha(bg, 0.72f), Retro.withAlpha(bg, 0.9f), Retro.withAlpha(bg, 0.94f)),
+                intArrayOf(Retro.withAlpha(bg, 0f), Retro.withAlpha(bg, 0.22f), Retro.withAlpha(bg, 0.6f), Retro.withAlpha(bg, 0.8f), Retro.withAlpha(bg, 0.86f)),
                 floatArrayOf(0f, s * 0.35f, s * 0.7f, s, 1f), Shader.TileMode.CLAMP)
         }
-        fadePaint.alpha = (255 * lit.coerceIn(0f, 1f)).toInt()
         c.drawRect(0f, 0f, width.toFloat(), h, fadePaint)
+        // Its words, mark and loading light only once the dock has melted into it.
+        if (lit <= 0.01f) return
         val cy = foot - 16 * d
         val color = if (warn) Retro.BRICK else Retro.INK
         val off = slide * 0.6f

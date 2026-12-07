@@ -194,7 +194,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
      * runs to the top of the screen with no edge, its words still starting below the bar.
      */
     private fun fitTop(blank: Boolean) {
-        newTab.inset(if (blank) top else 0, dockRoom())
+        newTab.inset(if (blank) top else 0, dockRoom() + bottom)
         edge(false)
     }
 
@@ -261,7 +261,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             prefs.hideDock -> 0
             else -> (if (dock.height > 0) dock.height else (72 * d).toInt()) + (12 * d).toInt()
         }
-        (stage.layoutParams as LayoutParams).let { if (it.bottomMargin != bottom + reserve) { it.bottomMargin = bottom + reserve; stage.layoutParams = it } }
+        // A page that melts and the new tab page run on under the navigation bar too (the line's fade is over it).
+        val foot = if (t == null || t.blank || prefs.hideDock) 0 else bottom + reserve
+        (stage.layoutParams as LayoutParams).let { if (it.bottomMargin != foot) { it.bottomMargin = foot; stage.layoutParams = it } }
         val show = melts()
         line.visibility = if (show) View.VISIBLE else View.GONE
         line.inset = bottom
