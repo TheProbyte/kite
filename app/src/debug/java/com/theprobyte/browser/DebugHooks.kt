@@ -45,8 +45,13 @@ object DebugHooks {
     private fun go(a: MainActivity, shot: String) {
         // The biggest tab cards only for their own shot (the setting is kept between shots).
         KiteApp.prefs(a).tabSize = if (shot == "tabs_big") 2 else 0
+        // Settings › Look's card style and page's colour, and the weather from Chime, only for their own shots.
+        CardArt.style = if (shot == "tabs_tinted") CardArt.TINTED else CardArt.FROSTED
+        KiteApp.prefs(a).pageColor = shot == "page_color"
+        Outside.demo = when (shot) { "newtab_rain" -> Outside.Kind.RAIN; "newtab_snow" -> Outside.Kind.SNOW; else -> null }
         when (shot) {
-            "newtab" -> { tabs(3); browser(a) }
+            "newtab", "newtab_rain", "newtab_snow" -> { tabs(3); browser(a) }
+            "page_color" -> { tabs(2); browser(a) }
             "page" -> { tabs(0); browser(a) }
             "page_dark" -> { tabs(2); browser(a) }
             "page_reading" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500) }
@@ -113,7 +118,7 @@ object DebugHooks {
                 val b = browser(a)
                 b.postDelayed({ b.openAddress("trail") }, 800)
             }
-            "tabs", "tabs_big" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs() }, 2500) }
+            "tabs", "tabs_big", "tabs_tinted" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs() }, 2500) }
             "favorites" -> { tabs(3); val b = browser(a); a.push(ListsScreen(a, b, ListsScreen.Kind.FAVORITES), slide = false) }
             "history" -> { tabs(3); val b = browser(a); a.push(ListsScreen(a, b, ListsScreen.Kind.HISTORY), slide = false) }
             "settings" -> { tabs(3); browser(a); a.push(SettingsScreen(a), slide = false) }
