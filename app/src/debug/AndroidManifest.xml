@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: nothing more than the main manifest (the screenshot hooks are reached through MainActivity). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
