@@ -291,6 +291,7 @@ class MarkArt(private val d: Float) {
     private val inner = RectF()
 
     fun draw(c: Canvas, r: RectF, radius: Float, icon: Bitmap?, url: String?) {
+        if (!Probe.tiles) { fill.color = Retro.SHEET; c.drawRect(r, fill); return }
         clip.reset()
         clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
         c.save()

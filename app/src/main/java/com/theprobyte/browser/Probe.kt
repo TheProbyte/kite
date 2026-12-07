@@ -7,4 +7,5 @@ object Probe {
     var thumb = true
     var fade = true
     var edge = true
+    var tiles = true
 }
