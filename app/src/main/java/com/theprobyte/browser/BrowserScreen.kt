@@ -50,8 +50,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val prefs = KiteApp.prefs(context)
     private val main = Handler(Looper.getMainLooper())
 
-    /** The page's own colour under the status bar (its theme-color), or the screen's. */
-    private val strip = View(context)
+    /** Over the status bar: the page's own colour (its theme-color) while the page sits below it, a soft fade once it's under it. */
+    private val topFade = TopFade(context)
     private val stage = FrameLayout(context)
     val newTab = NewTabPage(context, this)
     private val dock = DockBox()
@@ -99,6 +99,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** How far the page sits below the top of the screen: the status bar's height, or 0 once it's under the bar (above init: show() moves it). */
     private val edgeSpring = Motion.settle(0f)
     private var edgeRun: Motion.Runner? = null
+    private var edgeUnder = false
 
     init {
         Trackers.load(context)
@@ -108,7 +109,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (prefs.privateSites.isNotEmpty()) Private.forgetAll(context)
         background = Backdrop()
         addView(stage, LayoutParams(Ui.MATCH, Ui.MATCH))
-        addView(strip, LayoutParams(Ui.MATCH, 0))
         addView(spot, LayoutParams(1, 1))
 
         // The dock: glass from edge to edge, its row above the navigation bar.
@@ -145,6 +145,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }
         pullDot.alpha = 0f
         addView(pullDot, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        addView(topFade, LayoutParams(Ui.MATCH, 0))
         addView(line, LayoutParams(Ui.MATCH, lineRoom, Gravity.BOTTOM))
         addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
         dock.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) fitStage() }
@@ -172,7 +173,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val ime = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         val typingInPage = ime && shownWeb?.hasFocus() == true
         bottom = b
-        (strip.layoutParams as LayoutParams).let { if (it.height != t) { it.height = t; strip.layoutParams = it } }
+        topFade.bar = t
+        (topFade.layoutParams as LayoutParams).let { val h = t + (22 * d).toInt(); if (it.height != h) { it.height = h; topFade.layoutParams = it } }
         (stage.layoutParams as LayoutParams).let {
             if (it.leftMargin != l || it.rightMargin != r) { it.leftMargin = l; it.rightMargin = r; stage.layoutParams = it }
         }
@@ -201,44 +203,44 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     /**
-     * Where the page starts. A tab with no page runs to the top of the screen. A page that melts starts below the
-     * status bar and, once read a little way down, slides up under the bar and the camera, so it fills the screen;
-     * back near its top it comes down below the bar again, so nothing's under the clock. It moves as a translation
-     * and is laid out again only once it lands (the page is resized once, as when a browser's bar hides), so at rest
-     * the page always ends where the screen does, its foot never pushed under the navigation bar.
+     * Where the page starts. A tab with no page runs to the top of the screen. A page that melts is laid out from the
+     * top of the screen to the bottom (under the status bar and the navigation bar) and never laid out again for this:
+     * near its top it's drawn a status bar lower, and once read a little way down it glides up under the bar and the
+     * camera (a translation only, so the page never reflows or jumps), the bar's fade coming in over it. With the dock
+     * that never melts, the page sits between the bars and the dock as before.
      */
     private fun edge(animate: Boolean = true) {
         val t = Tabs.now
         val blank = t == null || t.blank
         val w = shownWeb
-        val under = !blank && melts() && w != null && w.scrollY > top * 2
-        val want = if (blank || under) 0 else top
-        if (w == null || !animate || !Motion.on || !isLaidOut) {
+        if (blank || !melts() || w == null) {
             edgeRun?.cancel(); edgeRun = null
-            stageTop(want)
+            stageTop(if (blank) 0 else top)
             w?.translationY = 0f
-            strip.alpha = if (under) 0f else 1f
+            edgeUnder = false
+            // The new tab page's sky runs to the top with nothing over it; a page between the bars has the bar's colour.
+            topFade.gap = top.toFloat()
             return
         }
-        val margin = (stage.layoutParams as LayoutParams).topMargin
-        val visual = margin + w.translationY
-        if (edgeRun != null && edgeSpring.target == want.toFloat()) return
-        if (edgeRun == null && margin == want && w.translationY == 0f) return
-        edgeRun?.cancel()
-        // While it moves, the stage starts at the top and the page is drawn lower; where it lands, laid out there.
         stageTop(0)
-        w.translationY = visual
-        edgeSpring.snap(visual)
-        edgeSpring.to(want.toFloat())
+        // Under once read past twice the bar's height; back down only near the very top (no flicker in between).
+        edgeUnder = if (edgeUnder) w.scrollY > top / 2 else w.scrollY > top * 2
+        val want = if (edgeUnder) 0f else top.toFloat()
+        if (!animate || !Motion.on || !isLaidOut) {
+            edgeRun?.cancel(); edgeRun = null
+            w.translationY = want
+            topFade.gap = want
+            return
+        }
+        if (edgeRun != null && edgeSpring.target == want) return
+        if (edgeRun == null && w.translationY == want) return
+        edgeRun?.cancel()
+        edgeSpring.snap(w.translationY, edgeSpring.speed)
+        edgeSpring.to(want)
         var run: Motion.Runner? = null
         run = Motion.run(w, edgeSpring, { v ->
-            if (w === shownWeb) { w.translationY = v; strip.alpha = if (top > 0) (v / top).coerceIn(0f, 1f) else 1f }
-        }) {
-            if (edgeRun === run) {
-                edgeRun = null
-                if (w === shownWeb) { stageTop(want); w.translationY = 0f }
-            }
-        }
+            if (w === shownWeb) { w.translationY = v; topFade.gap = v }
+        }) { if (edgeRun === run) edgeRun = null }
         edgeRun = run
     }
 
@@ -665,7 +667,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             s.to(0f)
             Motion.run(stage, s, { k -> stage.translationX = from * 40 * d * k; stage.alpha = 1f - 0.6f * abs(k) })
         }
-        strip.setBackgroundColor(if (t.tint != 0) t.tint else Color.TRANSPARENT)
+        topFade.tone = t.tint
         lightBars(t.tint)
         fitStage()
         sayTab()
@@ -913,7 +915,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         t.web?.let { Web.apply(it, t, prefs) }
         if (pickRow.visibility == View.VISIBLE && t === Tabs.now) endPick()
         if (t !== Tabs.now) return
-        strip.setBackgroundColor(Color.TRANSPARENT)
+        topFade.tone = 0
         lightBars(0)
         sayTab()
     }
@@ -939,7 +941,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             // A light colour over a page drawn dark (Settings › Pages › Dark pages) would be a pale band: none then.
             val c = if (read != 0 && prefs.darkPages && Color.luminance(read) > 0.5f) 0 else read
             t.tint = c
-            if (t === Tabs.now) { strip.setBackgroundColor(if (c != 0) c else Color.TRANSPARENT); lightBars(c) }
+            if (t === Tabs.now) { topFade.tone = c; lightBars(c) }
         }
     }
     override fun titled(t: Tab) { if (t === Tabs.now) sayTab() }

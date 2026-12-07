@@ -364,6 +364,49 @@ class MarkArt(private val d: Float) {
 }
 
 /**
+ * The top of the screen over a page: while the page sits below the status bar, the bar is the page's own colour (its
+ * theme-color) or the screen's; once the page has slid up under the bar, a soft dark fade over it instead, deepest at
+ * the very top, so the clock and the battery read over whatever the page shows. Never a hard edge.
+ */
+class TopFade(ctx: Context) : View(ctx) {
+    private val solid = Paint()
+    private val fade = Paint()
+    private var fadeFor = -1
+    private var fadeTone = 1
+    /** The page's own colour, or 0 for the screen's. */
+    var tone = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** How far the page sits below the top of the screen now (0: right under the bar). */
+    var gap = 0f
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** The status bar's height. */
+    var bar = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
+
+    init { isClickable = false; isFocusable = false }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        if (gap > 0.5f && tone != 0) {
+            solid.color = tone
+            c.drawRect(0f, 0f, w, gap, solid)
+        }
+        val k = if (bar > 0) (1f - gap / bar).coerceIn(0f, 1f) else 1f
+        if (k <= 0.01f || height <= 0) return
+        val c0 = if (tone != 0) tone else Retro.BG
+        if (fadeFor != height || fadeTone != c0) {
+            fadeFor = height; fadeTone = c0
+            val s = (bar.toFloat() / height).coerceIn(0.1f, 1f)
+            fade.shader = LinearGradient(0f, 0f, 0f, height.toFloat(),
+                intArrayOf(Retro.withAlpha(c0, 0.86f), Retro.withAlpha(c0, 0.66f), Retro.withAlpha(c0, 0.3f), Retro.withAlpha(c0, 0f)),
+                floatArrayOf(0f, s * 0.75f, s, 1f), Shader.TileMode.CLAMP)
+        }
+        fade.alpha = (255 * k).toInt()
+        c.drawRect(0f, 0f, w, height.toFloat(), fade)
+    }
+}
+
+/**
  * What the dock melts into while you read: no strip, a soft fade at the foot of the screen (the page runs on under
  * it) with a lock (or a warning for a plain http page) and the site in Space Mono, and, with Settings › Pages ›
  * How far you've read, a dot sliding down a short upright track beside it. While the page loads, light glides
