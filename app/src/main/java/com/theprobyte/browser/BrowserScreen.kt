@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
@@ -59,7 +60,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val bar = Ui.hbox(context)
     private val backButton = RoundButton(context, Glyphs.G.BACK) { goBack() }
     val pill = AddressPill(context, onOpen = { openAddress() }, onReload = { reloadOrStop() }, onSwipe = { step(it) }, onHold = { linkMenu() })
-    private val menuButton = RoundButton(context, Glyphs.G.MORE) { menu() }
+    private val menuButton = RoundButton(context, Glyphs.G.MORE) {}
     // Find on the page: the dock's row turns into this while it's open.
     private val findRow = Ui.hbox(context)
     /** Hiding something on the page: the dock's row while you pick it. */
@@ -90,6 +91,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** The line's own strip above the navigation bar. */
     private val lineRoom = (34 * d).toInt()
     private val meltLater = Runnable { if (canMelt()) hideDock() }
+    private val snapLater = Runnable { if (host.top() === this && Tabs.now?.blank == false) thumbNow() }
+    /** The dock stepped aside for typing into the page: it comes back when the keyboard goes. */
+    private var hidForTyping = false
 
     init {
         Trackers.load(context)
@@ -116,6 +120,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         bar.addView(backButton)
         bar.addView(pill, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
         bar.addView(menuButton)
+        // Tap for the menu, or hold and slide onto a choice and let go there.
+        Hold.attach(menuButton, tap = true) { _, _ -> menu() }
         dock.addView(bar, Ui.lp())
         buildFind()
         dock.addView(findRow, Ui.lp())
@@ -171,7 +177,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         (dock.layoutParams as LayoutParams).let { if (it.bottomMargin != b + (6 * d).toInt()) { it.bottomMargin = b + (6 * d).toInt(); dock.layoutParams = it } }
         newTab.inset(t, dockRoom())
         // Typing into the page: the dock steps aside so the field shows over the keyboard.
-        if (typingInPage) hideDock() else if (!ime) showDock()
+        if (typingInPage) { if (dockShown) { hideDock(); hidForTyping = !dockShown } }
+        else if (!ime && hidForTyping) { hidForTyping = false; showDock() }
         for (i in 0 until childCount) (getChildAt(i) as? Sheet)?.bars(b)
     }
 
@@ -248,17 +255,18 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.scaleX = 1f - 0.45f * k
         dock.scaleY = 1f - 0.55f * k
         dock.translationY = k * 10 * d
-        dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f)
+        dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f) * (1f - liftK * 4f).coerceIn(0f, 1f)
         line.lit = 0.25f + 0.75f * k.coerceIn(0f, 1f)
+        line.alpha = (1f - liftK * 4f).coerceIn(0f, 1f)
     }
 
     private fun scrolledBy(y: Int, dy: Int) {
         readLine()
-        if (y <= 0) { scrolled = 0; showDock(); return }
+        // Once melted it stays so (scrolling back up included) until the line is tapped.
+        if (y <= 0) { scrolled = 0; return }
         if ((dy > 0) != (scrolled > 0)) scrolled = 0
         scrolled += dy
         if (scrolled > 28 * d && y > 60 * d) hideDock()
-        else if (scrolled < -28 * d) showDock()
     }
 
     /** The line's mark: how far down it's read (nothing while it loads). */
@@ -268,11 +276,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val w = shownWeb
         if (t.progress < 100 || w == null) { line.progress(-1f); return }
         // Until the page knows its height it reads as not started; a page that fits the screen is all read.
-        if (w.contentHeight == 0) { line.progress(0f); return }
         val range = w.contentHeight * w.scale - w.height
-        val k = if (range <= 1f) 1f else (w.scrollY / range).coerceIn(0f, 1f)
-        line.progress(k)
-        if (!t.resume) t.read = if (range <= 1f) 0f else k
+        val k = if (w.contentHeight == 0) 0f else if (range <= 1f) 1f else (w.scrollY / range).coerceIn(0f, 1f)
+        // The line shows it only if Settings › Pages says so; Carry on reading always keeps it.
+        line.progress(if (prefs.readMark) k else -1f)
+        if (w.contentHeight > 0 && !t.resume) t.read = if (range <= 1f) 0f else k
     }
 
     /**
@@ -410,8 +418,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             when (e.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     k = ((y0 - e.rawY - slop) / reach).coerceIn(0f, 1.08f)
-                    lift(k)
-                    screen?.reveal(k)
+                    screen?.reveal(k) ?: lift(k)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val vy = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
@@ -431,13 +438,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 Buzz.buzz(this@BrowserScreen, Buzz.Kind.TICK)
                 s.settle(1f, speed)
             } else {
-                // Back down: the tabs page sinks away, the dock settles where it was.
+                // Back down: the tabs page shrinks back into the dock and is gone.
                 if (host.top() === s) host.pop()
-                lift(k)
-                val back = Motion.leave(k)
-                back.snap(k, speed)
-                back.to(0f)
-                Motion.run(dock, back, { lift(it.coerceAtLeast(0f)) })
             }
         }
 
@@ -463,13 +465,25 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private val riser = Riser()
 
-    /** The dock (or the line) on its way up into the tabs, [k] of the way. */
-    private fun lift(k: Float) {
+    /** How far the dock has gone into the tabs: its glass is the tabs page's now ([TabsScreen]'s morph), so it fades. */
+    private var liftK = 0f
+
+    /** The dock (or the line) on its way up into the tabs, [k] of the way: its buttons fade as the glass leaves it. */
+    fun lift(k: Float) {
+        liftK = k.coerceIn(0f, 1f)
         applyMelt(meltK)
-        dock.translationY -= k * 56 * d
-        dock.alpha *= (1f - k * 2.4f).coerceIn(0f, 1f)
-        line.alpha = (1f - k * 2.4f).coerceIn(0f, 1f)
     }
+
+    /** Where the dock's glass is (the line's, while melted), for the tabs to grow out of and go back into. */
+    fun dockRect(out: RectF) {
+        if (dockShown && dock.visibility == View.VISIBLE) out.set(dock.left.toFloat(), dock.top.toFloat(), dock.right.toFloat(), dock.bottom.toFloat())
+        else out.set(line.left.toFloat(), line.top.toFloat(), line.right.toFloat(), (line.bottom - bottom).toFloat())
+    }
+    /** Whether the dock is up (else the line). */
+    val dockUp get() = dockShown && dock.visibility == View.VISIBLE
+
+    /** Where the page is, for a tab to grow into. */
+    fun pageRect(out: RectF) = out.set(stage.left.toFloat(), stage.top.toFloat(), stage.right.toFloat(), stage.bottom.toFloat())
 
     // ---- Tabs ----
 
@@ -505,7 +519,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         lightBars(t.tint)
         fitStage()
         sayTab()
-        showDock()
+        // Hidden, the dock stays hidden on another tab too (until the line is tapped); up, it melts in a while.
+        if (dockShown) meltSoon()
         readLine()
         Tabs.save(context)
     }
@@ -667,6 +682,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** A small picture of the tab showing, for the tabs screen (in memory only). */
     fun thumbNow(done: () -> Unit = {}) {
         val t = Tabs.now ?: return done()
+        // Only while nothing's over the page: the picture is taken from the screen as it is.
+        if (host.top() !== this) { done(); return }
         val w = shownWeb
         if (t.blank || w == null || !w.isLaidOut || w.width == 0) { done(); return }
         val at = IntArray(2)
@@ -674,7 +691,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val src = Rect(at[0], at[1], at[0] + w.width, at[1] + (w.height).coerceAtMost((w.width * 1.5f).toInt()))
         val bmp = Bitmap.createBitmap((src.width() / 3).coerceAtLeast(1), (src.height() / 3).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
-            PixelCopy.request(host.window, src, bmp, { ok -> if (ok == PixelCopy.SUCCESS) t.thumb = bmp; done() }, main)
+            PixelCopy.request(host.window, src, bmp, { ok -> if (ok == PixelCopy.SUCCESS) { t.thumb = bmp; Shots.keep(context, t, bmp) }; done() }, main)
         } catch (e: Exception) { done() }
     }
 
@@ -683,7 +700,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         thumbNow {
             val s = TabsScreen(host, this)
             host.push(s)
-            lift(1f)
             s.settle(1f)
         }
     }
@@ -724,10 +740,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         t.web?.let { Web.apply(it, t, prefs) }
         fitStage()
         sayTab()
-        // Back from the tabs: the dock as it was before it lifted into them.
-        line.alpha = 1f
-        applyMelt(meltK)
-        showDock()
+        // Back from the tabs, the dock is as it was: the tabs page hands it back as it shrinks into it.
+        if (dockShown) meltSoon()
     }
 
     // ---- What a page tells us ----
@@ -752,6 +766,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (t !== Tabs.now) { Tabs.save(context); return }
         sayTab()
         readLine()
+        // A picture of it for its card, once it has settled (and while it's what's on screen).
+        main.removeCallbacks(snapLater)
+        main.postDelayed(snapLater, 900)
         if (dockShown) meltSoon()
         Tabs.save(context)
         // The page's own colour (its theme-color) under the status bar.
@@ -959,6 +976,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             rows.add(MenuPop.Row("Copy link", Glyphs.G.COPY) { copy(t.url, "Link copied") })
             rows.add(MenuPop.Row("Share", Glyphs.G.SHARE) { share(t.url, t.title) })
             rows.add(MenuPop.Row("Change the address", Glyphs.G.EDIT) { openAddress(t.url) })
+            if (t.web != null) {
+                rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN, gap = true) { openInApp(t) })
+                if (hasNotes()) rows.add(MenuPop.Row("Send to Notes", Glyphs.G.NOTE) { sendToNotes(t) })
+                rows.add(MenuPop.Row("Save as PDF", Glyphs.G.DOWNLOAD) { savePdf(t) })
+            }
         }
         val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
         if (!clip.isNullOrEmpty() && clip.length < 2000) {
@@ -982,7 +1004,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             val s = TabsScreen(host, this)
             s.reveal(k)
             host.push(s)
-            lift(k)
         }
     }
     fun demoMelt() = hideDock()
@@ -994,49 +1015,41 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     // ---- The menu ----
 
-    private fun menu() {
-        val t = Tabs.now ?: return
+    /**
+     * The menu, short: the five things used most as tiles, then where to go (two across), This site and Forget
+     * all. What's about the page itself (open in an app, send to Notes, save as PDF) is in the address's hold;
+     * what's about the site (desktop, hiding something) in This site.
+     */
+    private fun menu(): MenuPop? {
+        val t = Tabs.now ?: return null
         val w = t.web
         val page = !t.blank && w != null
         val fav = page && Store.isFavorite(t.url)
         val tiles = ArrayList<MenuPop.Row>()
         if (page) {
             tiles.add(MenuPop.Row("Forward", Glyphs.G.FORWARD, color = if (w!!.canGoForward()) Retro.INK else Retro.FAINT) { if (w.canGoForward()) w.goForward() else host.note("Nothing to go forward to") })
-            tiles.add(MenuPop.Row(if (fav) "Favorite" else "Add", if (fav) Glyphs.G.STAR_FILLED else Glyphs.G.STAR, color = if (fav) Retro.MUSTARD else Retro.INK) { favorite(t) })
+            tiles.add(MenuPop.Row("Favorite", if (fav) Glyphs.G.STAR_FILLED else Glyphs.G.STAR, color = if (fav) Retro.MUSTARD else Retro.INK) { favorite(t) })
             tiles.add(MenuPop.Row("Reader", Glyphs.G.TEXT) { reader(t) })
             tiles.add(MenuPop.Row("Share", Glyphs.G.SHARE) { share(t.url, t.title) })
             tiles.add(MenuPop.Row("Find", Glyphs.G.FIND) { startFind() })
         }
         val rows = ArrayList<MenuPop.Row>()
         rows.add(MenuPop.Row("New tab", Glyphs.G.PLUS) { newTab() })
-        rows.add(MenuPop.Row("Private tab", Glyphs.G.EYE, color = Retro.TEAL) { newTab(isPrivate = true); host.note("Private: kept out of history, and its sites forgotten when it closes") })
-        rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR, detail = Store.favorites?.size?.takeIf { it > 0 }?.toString()) { host.push(ListsScreen(host, this, ListsScreen.Kind.FAVORITES)) })
+        rows.add(MenuPop.Row("Private", Glyphs.G.EYE, color = Retro.TEAL) { newTab(isPrivate = true); host.note("Private: kept out of history, and its sites forgotten when it closes") })
+        rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR) { host.push(ListsScreen(host, this, ListsScreen.Kind.FAVORITES)) })
         rows.add(MenuPop.Row("History", Glyphs.G.HISTORY) { host.push(ListsScreen(host, this, ListsScreen.Kind.HISTORY)) })
         rows.add(MenuPop.Row("Downloads", Glyphs.G.DOWNLOAD) { downloads() })
         rows.add(MenuPop.Row("Settings", Glyphs.G.GEAR) { host.push(SettingsScreen(host)) })
-        if (page) {
-            rows.add(MenuPop.Row("This site", Glyphs.G.SHIELD, gap = true) { siteSheet(t) })
-            rows.add(MenuPop.Row("Hide something", Glyphs.G.ERASER) { startPick() })
-            rows.add(MenuPop.Row("Desktop site", Glyphs.G.GRID, on = t.desktop) {
-                t.desktop = !t.desktop
-                Web.apply(w!!, t, prefs)
-                w.reload()
-                host.note(if (t.desktop) "Asking for the desktop site" else "Back to the phone's site")
-            })
-            rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN) { openInApp(t) })
-            if (hasNotes()) rows.add(MenuPop.Row("Send to Notes", Glyphs.G.NOTE) { sendToNotes(t) })
-            rows.add(MenuPop.Row("Save as PDF", Glyphs.G.DOWNLOAD) { savePdf(t) })
-        }
-        rows.add(MenuPop.Row("Forget all", Glyphs.G.TRASH, color = Retro.BRICK, holdMs = 1200L, gap = true) { forgetEverything() })
+        if (page) rows.add(MenuPop.Row("This site", Glyphs.G.SHIELD, gap = true) { siteSheet(t) })
+        rows.add(MenuPop.Row("Forget all", Glyphs.G.TRASH, color = Retro.BRICK, holdMs = 1200L, gap = !page) { forgetEverything() })
         val head = if (page) {
             val secure = Address.secure(t.url)
             Facts.view(context, Address.host(t.url).ifEmpty { t.name },
-                (if (t.isPrivate) "Private tab · " else "") +
-                (if (secure) "Secure connection" else "Not secure: what you send can be read on the way") +
+                (if (t.isPrivate) "Private · " else "") + (if (secure) "Secure" else "Not secure") +
                     if (t.blocked > 0) " · ${t.blocked} tracker${if (t.blocked == 1) "" else "s"} kept away" else "",
                 emptyList(), if (secure) Retro.TEAL else Retro.BRICK)
         } else null
-        MenuPop(context, menuButton, rows, { host.note(it) }, tiles = tiles, header = head, grid = true).open(this)
+        return MenuPop(context, menuButton, rows, { host.note(it) }, tiles = tiles, header = head, grid = true).also { it.open(this) }
     }
 
     private fun favorite(t: Tab) {
@@ -1094,7 +1107,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     /** Hide something: taps on the page light what's under them (and don't follow links) until Hide or the cross. */
-    private fun startPick() {
+    fun startPick() {
         val w = shownWeb ?: return
         if (findRow.visibility == View.VISIBLE) endFind()
         w.evaluateJavascript(PageTidy.PICK, null)
@@ -1207,6 +1220,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Held in the menu: every cookie, every site's storage, the cache, history, and every tab. */
     private fun forgetEverything() {
         Buzz.buzz(this, Buzz.Kind.CONFIRM)
+        Shots.forgetAll(context)
         CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
         android.webkit.WebStorage.getInstance().deleteAllData()
         Store.clearHistory(context, 0L) { }

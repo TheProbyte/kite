@@ -56,6 +56,11 @@ class Prefs(ctx: Context) {
         get() = bool("cookieBanners", true)
         set(v) = put("cookieBanners", v)
 
+    /** The thin line shows how far down the page is read (a dot sliding down beside the site). Off at first. */
+    var readMark: Boolean
+        get() = bool("readMark", false)
+        set(v) = put("readMark", v)
+
     /** Pulling a page down past its top reloads it. */
     var pullReload: Boolean
         get() = bool("pullReload", true)

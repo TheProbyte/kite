@@ -42,7 +42,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val title = Ui.title(context, "", 30f)
     private val sub = Ui.text(context, "", 14f, Fonts.body, Retro.DIM)
     private val playing = Ui.hbox(context)
-    private val name = Ui.text(context, "", 21f, Fonts.display, Retro.INK).apply { gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+    // One line, always: a long name is cut short rather than pushing everything above it up as you slide.
+    private val name = Ui.text(context, "", 21f, Fonts.display, Retro.INK).apply { gravity = Gravity.CENTER; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END }
     private val where = Ui.text(context, "", 13f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER; fontFeatureSettings = "tnum"; isSingleLine = true }
     private val ride = TabRide(context)
     private val foot = FrameLayout(context)
@@ -56,6 +57,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     /** How far it has come in: 0, the page as it was; 1, the tabs. */
     private var openK = 0f
     private var openRun: Motion.Runner? = null
+    /** The dock's glass on its way to being the middle card (and back), or a card growing into its page. */
+    private val morph = Morph()
+    /** A tab picked: the tabs page leaves by growing its card into the page. */
+    private var opening: Tab? = null
+    private val at = IntArray(2)
+    private val me = IntArray(2)
 
     init {
         // Nothing of its own behind it: until it has come in, the page under it shows through.
@@ -97,22 +104,32 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         bar.addView(more, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
         page.dock.addView(bar, Ui.lp())
         addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
+        addView(morph, LayoutParams(Ui.MATCH, Ui.MATCH))
 
         ride.onCenter = { sayCenter() }
-        ride.onOpen = { t -> host.pop(); browser.select(Tabs.all.indexOf(t)) }
+        ride.onOpen = { t, r -> open(t, r) }
         ride.onClose = { t -> closeOne(t) }
         ride.onPile = { tidy() }
         behind.set(Tabs.now?.thumb)
         build(true)
+        // Tabs not loaded since a restart show their soft pictures from last time.
+        Shots.load(context, Tabs.all) { ride.invalidate(); morph.invalidate() }
         // Its own coming in carries the carousel up, so the cards don't rise a second time.
         ride.landed()
         reveal(0f)
         listenForSound()
     }
 
-    /** As far in as [k]: the page behind blurring and dimming, everything else rising from the dock. */
+    /** As far in as [k]: the page behind blurring and dimming, the dock's glass becoming the middle card, the rest rising. */
     fun reveal(k: Float) {
         openK = k
+        browser.lift(k)
+        val t = ride.items.getOrNull(ride.center) ?: Tabs.now
+        morph.tab = t
+        morph.k = k
+        morph.on = k < 1f || openRun != null
+        ride.hidden = if (morph.on) t else null
+        morph.invalidate()
         // The page behind goes soft and dim first, so the tabs never come in over its words.
         behind.alpha = (k * 1.7f).coerceIn(0f, 1f)
         // The browser itself frosts too (the house's kept blurs, nothing blurred afresh), so it's soft all the way.
@@ -128,10 +145,58 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val s = if (to >= 1f) Motion.sheet(openK) else Motion.leave(openK)
         s.snap(openK, speed)
         s.to(to)
-        openRun = Motion.run(this, s, { reveal(it) }, done)
+        var run: Motion.Runner? = null
+        run = Motion.run(this, s, { reveal(it) }) {
+            if (openRun === run) openRun = null
+            // Landed: the middle card is the carousel's own again.
+            if (to >= 1f) reveal(1f)
+            done()
+        }
+        openRun = run
     }
 
-    override fun leave(done: () -> Unit) = settle(0f, done = done)
+    override fun leave(done: () -> Unit) {
+        val t = opening
+        if (t == null) settle(0f, done = done) else grow(done)
+    }
+
+    /** [t] picked, its card at [r] (in the carousel): its page goes under, and the card grows into it. */
+    private fun open(t: Tab, r: RectF) {
+        if (opening != null) return
+        openRun?.cancel(); openRun = null
+        ride.getLocationInWindow(at); getLocationInWindow(me)
+        morph.from.set(r)
+        morph.from.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat())
+        browser.pageRect(morph.to)
+        opening = t
+        morph.tab = t
+        morph.zoom = true
+        morph.k = 0f
+        morph.on = true
+        ride.hidden = t
+        browser.select(Tabs.all.indexOf(t))
+        host.pop()
+    }
+
+    /** The picked card growing into the page: the tabs page fades from round it, then the picture into the page. */
+    private fun grow(done: () -> Unit) {
+        val s = Motion.sheet(0f)
+        s.to(1f)
+        Motion.run(this, s, { z ->
+            morph.k = z
+            morph.invalidate()
+            val k = z.coerceIn(0f, 1f)
+            behind.alpha = 1f - k
+            browser.frost = 1f - k
+            page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
+            // The dock comes back as the page lands.
+            browser.lift(1f - k)
+        }) {
+            val f = Motion.leave(1f)
+            f.to(0f)
+            Motion.run(this, f, { a -> morph.alpha = a.coerceIn(0f, 1f) }, done)
+        }
+    }
 
     override fun backPull(p: Float, fromLeft: Boolean) { openRun?.cancel(); reveal(1f - 0.3f * p) }
 
@@ -158,7 +223,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         sub.text = when {
             privateSide -> "Gone, and their sites forgotten, once you close them"
             old.isNotEmpty() -> "${old.size} from last week folded away"
-            else -> "The page you're on stays behind"
+            else -> ""
         }
         sayCenter()
         sayFoot()
@@ -295,6 +360,65 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         private const val UNMUTE = "(function(){[].forEach.call(document.querySelectorAll('video,audio'),function(e){e.muted=false;});return 'on';})()"
     }
 
+    /**
+     * One card on the move, drawn over everything: coming in, the dock's glass narrows and rises into the middle
+     * card, the page showing through as the glass clears ([k] 0 at the dock, 1 at the card); picked ([zoom]), the
+     * card grows into the page, fitting its width as it goes, so the page itself takes over where it lands.
+     */
+    private inner class Morph : View(context) {
+        var on = false
+        var zoom = false
+        var k = 0f
+        var tab: Tab? = null
+        val from = RectF()
+        val to = RectF()
+        private val now = RectF()
+        private val art = CardArt(d)
+        private val glass = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d; color = Retro.MUSTARD }
+
+        private fun step(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+
+        override fun onDraw(c: Canvas) {
+            val t = tab ?: return
+            if (!on) return
+            val radius: Float
+            if (zoom) {
+                radius = 16 * d * (1f - k.coerceIn(0f, 1f))
+            } else {
+                if (ride.width == 0) return
+                // From the dock (or the line) to where the middle card rests once the page is all the way up.
+                browser.dockRect(from)
+                ride.restRect(to)
+                ride.getLocationInWindow(at); getLocationInWindow(me)
+                to.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat() - page.translationY)
+                val start = if (browser.dockUp) 26 * d else 0f
+                radius = start + (16 * d - start) * k.coerceIn(0f, 1f)
+            }
+            val m = k
+            now.set(from.left + (to.left - from.left) * m, from.top + (to.top - from.top) * m,
+                from.right + (to.right - from.right) * m, from.bottom + (to.bottom - from.bottom) * m)
+            // Coming in, it shows at once as the dock's own glass (the dock's buttons fade under it), then clears.
+            val shell = if (zoom) 1f else (k * 8f).coerceIn(0f, 1f)
+            if (shell <= 0f) return
+            val save = c.saveLayerAlpha(now.left - 4 * d, now.top - 4 * d, now.right + 4 * d, now.bottom + 4 * d, (255 * shell).toInt())
+            art.draw(c, t, now, radius, if (zoom) k.coerceIn(0f, 1f) else 0f)
+            val g = if (zoom) 0f else 1f - step(0.12f, 0.7f, k)
+            if (g > 0f) {
+                glass.color = Retro.withAlpha(Retro.SHEET, 0.96f * g)
+                c.drawRoundRect(now, radius, radius, glass)
+            }
+            edge.color = Retro.withAlpha(Retro.INK, if (zoom) 0.12f * (1f - k.coerceIn(0f, 1f)) else 0.12f + 0.06f * g)
+            c.drawRoundRect(now, radius, radius, edge)
+            if (t === Tabs.now) {
+                val lit = if (zoom) 1f - step(0f, 0.4f, k) else step(0.6f, 1f, k)
+                if (lit > 0f) { ring.alpha = (255 * lit).toInt(); c.drawRoundRect(now, radius, radius, ring) }
+            }
+            c.restoreToCount(save)
+        }
+    }
+
     /** The page you were on, behind everything: soft, and dimmed so the carousel reads over it. */
     private class Behind(ctx: Context) : View(ctx) {
         private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -345,7 +469,13 @@ class TabRide(ctx: Context) : View(ctx) {
         private set
     var pileCount = 0
     var onCenter: () -> Unit = {}
-    var onOpen: (Tab) -> Unit = {}
+    /** A tab opened, from where its card is (in this view). */
+    var onOpen: (Tab, RectF) -> Unit = { _, _ -> }
+    /** A card not drawn here (the tabs page draws it while it moves between the dock, the carousel and its page). */
+    var hidden: Tab? = null
+        set(v) { if (field !== v) { field = v; invalidate() } }
+    private val art = CardArt(resources.displayMetrics.density)
+    private val opened = RectF()
     var onClose: (Tab) -> Unit = {}
     var onPile: () -> Unit = {}
 
@@ -441,47 +571,15 @@ class TabRide(ctx: Context) : View(ctx) {
     private fun card(c: Canvas, i: Int, o: Float) {
         var alpha = place(o)
         val t = items[i]
-        if (i == center && abs(o) < 0.5f && lift.value != 0f) {
-            r.offset(0f, lift.value)
-            alpha *= (1f + lift.value / (height * 0.9f)).coerceIn(0f, 1f)
-        }
+        // The card the dock's glass is turning into (or growing into its page) is drawn by the tabs page.
+        if (t != null && t === hidden) return
+        if (i == center && abs(o) < 0.5f && lift.value != 0f) lifted(r)
+        if (i == center && lift.value < 0f) alpha *= (1f + lift.value / (height * 0.9f)).coerceIn(0f, 1f)
         if (alpha <= 0.01f) return
         val radius = 16 * d
         val save = c.saveLayerAlpha(r.left - 4 * d, r.top - 4 * d, r.right + 4 * d, r.bottom + 4 * d, (255 * alpha).toInt())
         if (t == null) { pile(c, radius); c.restoreToCount(save); return }
-        clip.reset()
-        clip.addRoundRect(r, radius, radius, Path.Direction.CW)
-        c.save()
-        c.clipPath(clip)
-        val b = t.thumb
-        if (b != null) {
-            // The top of its page, filling the card.
-            val s = max(r.width() / b.width, r.height() / b.height)
-            src.set(0, 0, min(b.width, (r.width() / s).toInt()), min(b.height, (r.height() / s).toInt()))
-            src.offset((b.width - src.width()) / 2, 0)
-            c.drawBitmap(b, src, r, pic)
-        } else {
-            fill.color = Retro.SHEET
-            c.drawRect(r, fill)
-            val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
-            fill.color = Retro.withAlpha(tone, 0.14f)
-            c.drawRect(r, fill)
-            if (t.blank) {
-                ink.color = Retro.withAlpha(Retro.INK, 0.4f)
-                ink.strokeWidth = 0f
-                Glyphs.draw(c, Glyphs.G.SEARCH, r.centerX(), r.centerY() - 8 * d, 30 * d, ink)
-                small.textSize = 12.5f * d
-                c.drawText("New tab", r.centerX(), r.centerY() + 30 * d, small)
-            } else {
-                big.textSize = r.width() * 0.28f
-                big.color = tone
-                c.drawText(Address.initials(t.url), r.centerX(), r.centerY() + big.textSize * 0.15f, big)
-                small.textSize = 12f * d
-                val site = TextUtils.ellipsize(Address.site(Address.host(t.url)), small, r.width() - 20 * d, TextUtils.TruncateAt.END)
-                c.drawText(site, 0, site.length, r.centerX(), r.centerY() + big.textSize * 0.15f + 26 * d, small)
-            }
-        }
-        c.restore()
+        art.draw(c, t, r, radius, 0f)
         c.drawRoundRect(r, radius, radius, edge)
         if (t === Tabs.now) c.drawRoundRect(r, radius, radius, ring)
         if (t.isPrivate) {
@@ -491,6 +589,23 @@ class TabRide(ctx: Context) : View(ctx) {
         }
         c.restoreToCount(save)
     }
+
+    /** The middle card moved by the finger: up to close it, down (growing a little) to open it. */
+    private fun lifted(r: RectF) {
+        val l = lift.value
+        if (l > 0f) {
+            val g = 1f + l / height * 0.35f
+            val cx = r.centerX(); val cy = r.centerY()
+            r.set(cx - r.width() / 2 * g, cy - r.height() / 2 * g, cx + r.width() / 2 * g, cy + r.height() / 2 * g)
+        }
+        r.offset(0f, l)
+    }
+
+    /** Where the middle card sits once still (in this view). */
+    fun restRect(out: RectF) { place(0f); out.set(r) }
+
+    /** Where the middle card is drawn now, moved by the finger too. */
+    private fun nowRect(out: RectF) { place(center - pos.value); if (lift.value != 0f) lifted(r); out.set(r) }
 
     /** Last week's tabs, folded: three cards fanned, the count on top. */
     private fun pile(c: Canvas, radius: Float) {
@@ -522,7 +637,7 @@ class TabRide(ctx: Context) : View(ctx) {
     private var downX = 0f
     private var downY = 0f
     private var startPos = 0f
-    private var mode = 0 // 0 undecided, 1 sideways, 2 flicking up
+    private var mode = 0 // 0 undecided, 1 sideways, 2 flicking up, 3 pulling down to open
     private var vt: VelocityTracker? = null
 
     @SuppressLint("ClickableViewAccessibility")
@@ -544,6 +659,7 @@ class TabRide(ctx: Context) : View(ctx) {
                 if (mode == 0) {
                     if (abs(dx) > slop && abs(dx) > abs(dy)) mode = 1
                     else if (dy < -slop && abs(dy) > abs(dx) && onMiddle(downX, downY) && items.getOrNull(center) != null) mode = 2
+                    else if (dy > slop && abs(dy) > abs(dx) && onMiddle(downX, downY) && items.getOrNull(center) != null) mode = 3
                     else if (dy > slop) { parent?.requestDisallowInterceptTouchEvent(false); return false }
                 }
                 if (mode == 1) {
@@ -555,6 +671,10 @@ class TabRide(ctx: Context) : View(ctx) {
                     invalidate()
                 } else if (mode == 2) {
                     lift.snap(min(0f, dy))
+                    invalidate()
+                } else if (mode == 3) {
+                    // Down, it gives less and less: a pull, not a drag.
+                    lift.snap(max(0f, dy) * 0.6f)
                     invalidate()
                 }
             }
@@ -586,6 +706,19 @@ class TabRide(ctx: Context) : View(ctx) {
                             postInvalidateOnAnimation()
                         }
                     }
+                    3 -> {
+                        val t = items.getOrNull(center)
+                        if (up && t != null && (lift.value > 50 * d || vy > 900 * d)) {
+                            Buzz.buzz(this, Buzz.Kind.TICK)
+                            nowRect(opened)
+                            onOpen(t, opened)
+                            lift.snap(0f)
+                        } else {
+                            lift.snap(lift.value, vy * 0.6f)
+                            lift.to(0f)
+                            postInvalidateOnAnimation()
+                        }
+                    }
                     else -> if (up) tap(e.x, e.y)
                 }
                 mode = 0
@@ -608,7 +741,7 @@ class TabRide(ctx: Context) : View(ctx) {
             Buzz.buzz(this, Buzz.Kind.TICK)
             if (i == center) {
                 val t = items[i]
-                if (t == null) onPile() else onOpen(t)
+                if (t == null) onPile() else { nowRect(opened); onOpen(t, opened) }
             } else {
                 pos.to(i.toFloat())
                 go()
@@ -810,5 +943,78 @@ class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) 
         stamp.alpha = 1f
         animate().translationX(dir * width * 1.3f).rotation(dir * 14f).alpha(0f).setStartDelay(0).setDuration(240)
             .withEndAction(after).start()
+    }
+}
+
+/**
+ * A tab's picture on its card, the same in the carousel and while it moves (out of the dock, into its page): its
+ * page (the top, across), its soft picture from last time, frosted, or, with neither, its site as glass in its own
+ * colour, as Vault draws an item. [fit] 0 crops the page to fill the card; 1 fits its width (as on the screen).
+ */
+class CardArt(private val d: Float) {
+    private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val big = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textAlign = Paint.Align.CENTER }
+    private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textAlign = Paint.Align.CENTER; color = Retro.DIM }
+    private val clip = Path()
+    private val dst = RectF()
+    private val tile = RectF()
+
+    fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float) {
+        clip.reset()
+        clip.addRoundRect(r, radius, radius, Path.Direction.CW)
+        c.save()
+        c.clipPath(clip)
+        fill.color = Retro.SHEET
+        c.drawRect(r, fill)
+        val b = t.thumb ?: t.shot
+        if (b != null && !t.blank) {
+            // Across the top, crop to fill (a card) easing into fitting the width (the page itself).
+            val crop = max(r.width() / b.width, r.height() / b.height)
+            val s = crop + (r.width() / b.width - crop) * fit
+            val w = b.width * s
+            dst.set(r.centerX() - w / 2, r.top, r.centerX() + w / 2, r.top + b.height * s)
+            c.drawBitmap(b, null, dst, pic)
+            if (t.thumb == null) {
+                // From last time: frosted, a soft light across its top, so it reads as glass until the page is back.
+                fill.color = Retro.withAlpha(Retro.SHEET, 0.26f)
+                c.drawRect(r, fill)
+                line.color = Retro.withAlpha(Retro.INK, 0.22f)
+                c.drawLine(r.left + radius, r.top + d, r.right - radius, r.top + d, line)
+            }
+        } else {
+            val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+            fill.color = Retro.withAlpha(tone, if (t.blank) 0.06f else 0.16f)
+            c.drawRect(r, fill)
+            val cy = r.centerY() - 10 * d
+            if (t.blank) {
+                ink.color = Retro.withAlpha(Retro.INK, 0.4f)
+                ink.strokeWidth = 0f
+                Glyphs.draw(c, Glyphs.G.SEARCH, r.centerX(), cy, min(30 * d, r.width() * 0.2f), ink)
+                small.textSize = 12.5f * d
+                if (r.width() > 90 * d) c.drawText("New tab", r.centerX(), cy + 38 * d, small)
+            } else {
+                // The site's tile: glass, its initials in its colour.
+                val s = min(r.width() * 0.42f, 76 * d)
+                tile.set(r.centerX() - s / 2, cy - s / 2, r.centerX() + s / 2, cy + s / 2)
+                fill.color = Retro.withAlpha(Retro.SHEET, 0.72f)
+                c.drawRoundRect(tile, s * 0.3f, s * 0.3f, fill)
+                line.color = Retro.withAlpha(Retro.INK, 0.16f)
+                c.drawRoundRect(tile, s * 0.3f, s * 0.3f, line)
+                line.color = Retro.withAlpha(Retro.INK, 0.3f)
+                c.drawLine(tile.left + s * 0.3f, tile.top + d, tile.right - s * 0.3f, tile.top + d, line)
+                big.textSize = s * 0.4f
+                big.color = tone
+                c.drawText(Address.initials(t.url), tile.centerX(), tile.centerY() + big.textSize * 0.35f, big)
+                if (r.width() > 90 * d) {
+                    small.textSize = 12f * d
+                    val site = TextUtils.ellipsize(Address.site(Address.host(t.url)), small, r.width() - 20 * d, TextUtils.TruncateAt.END)
+                    c.drawText(site, 0, site.length, r.centerX(), tile.bottom + 24 * d, small)
+                }
+            }
+        }
+        c.restore()
     }
 }

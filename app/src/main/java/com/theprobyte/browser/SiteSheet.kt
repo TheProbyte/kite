@@ -55,6 +55,10 @@ class SiteSheet(private val browser: BrowserScreen, private val t: Tab) : Sheet(
                 close()
             })
         }
+        body.addView(Ui.row(context, "Hide something", "Tap what's in the way (a sign-up bar, a chat bubble) and it stays hidden here") {
+            close()
+            browser.startPick()
+        })
         if (site.hidden.isNotEmpty()) {
             val n = site.hidden.size
             body.addView(Ui.row(context, "$n thing${if (n == 1) "" else "s"} hidden here", "Tap to show ${if (n == 1) "it" else "them"} again") {

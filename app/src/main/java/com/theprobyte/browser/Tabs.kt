@@ -10,11 +10,16 @@ import java.util.concurrent.Executors
 
 /**
  * One tab: its address and title, and (once it's been shown) its WebView. A tab with no address is the new
- * tab page. [thumb] is a small picture of it for the tabs screen, made in memory and never written anywhere.
+ * tab page. [thumb] is a small picture of it for the tabs screen, made in memory; [shot] is a much smaller,
+ * soft copy of it kept on the phone ([Shots]), so a tab not loaded since a restart still shows what it was.
  */
 class Tab(val id: Long, var url: String, var title: String) {
     var web: WebView? = null
     var thumb: Bitmap? = null
+    /** Its soft picture from last time (a few dozen pixels across, drawn frosted), until [thumb] is made. */
+    var shot: Bitmap? = null
+    /** Names its kept picture across restarts ([id] is new each time Kite starts). */
+    var key: String = Shots.newKey()
     var icon: Bitmap? = null
     var progress = 100
     /** Trackers kept away on this page (since it last started loading). */
@@ -80,6 +85,7 @@ object Tabs {
                     tab.seenAt = t.optLong("seen", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
                     tab.read = t.optDouble("read", 0.0).toFloat().coerceIn(0f, 1f)
                     tab.resume = tab.read > 0.02f
+                    t.optString("shot").takeIf { Shots.okKey(it) }?.let { tab.key = it }
                     all.add(tab)
                 }
                 current = o.optInt("current", 0)
@@ -98,6 +104,7 @@ object Tabs {
         for (t in kept) a.put(JSONObject().put("url", t.url).put("title", t.title).apply {
             if (t.seenAt > 0) put("seen", t.seenAt)
             if (t.read > 0.02f) put("read", (t.read * 1000).toInt() / 1000.0)
+            if (!t.blank) put("shot", t.key)
         })
         val at = kept.indexOf(now).let { if (it >= 0) it else kept.indexOfLast { all.indexOf(it) < current }.coerceAtLeast(0) }
         val text = JSONObject().put("tabs", a).put("current", at).toString()
@@ -109,7 +116,13 @@ object Tabs {
                 tmp.renameTo(f)
             } catch (e: Exception) { }
         }
+        // Pictures of tabs no longer open go with them.
+        val keys = kept.filter { !it.blank }.map { it.key }.toHashSet()
+        later { Shots.prune(ctx, keys) }
     }
+
+    /** Runs [job] on the tabs' own writer, after what's already waiting (pictures written in order with the tabs). */
+    fun later(job: () -> Unit) { if (!demo) writer.execute { try { job() } catch (e: Exception) { } } }
 
     /** Screenshots: made-up tabs, in memory only. */
     fun useDemo(tabs: List<Tab>, at: Int) {
@@ -119,4 +132,55 @@ object Tabs {
         all.addAll(tabs)
         current = at
     }
+}
+
+/**
+ * A tab's soft picture kept on the phone (in Kite's own files, never a private tab's or a peek's): its page
+ * shrunk to [W] pixels across, so little shows but its colours and shapes. Drawn frosted on its card until the
+ * tab is opened again. Gone when the tab closes ([prune], as the tabs are written) and with Forget all.
+ */
+object Shots {
+    private const val W = 72
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val random = java.security.SecureRandom()
+
+    fun newKey(): String = java.lang.Long.toHexString(random.nextLong() and Long.MAX_VALUE)
+    fun okKey(k: String) = k.isNotEmpty() && k.length <= 16 && k.all { it in '0'..'9' || it in 'a'..'f' }
+
+    private fun dir(ctx: Context) = File(ctx.filesDir, "shots")
+
+    /** Keeps [bmp] as [t]'s soft picture. */
+    fun keep(ctx: Context, t: Tab, bmp: Bitmap) {
+        if (t.isPrivate || t.peek || t.blank || bmp.width < 2) return
+        val small = Bitmap.createScaledBitmap(bmp, W, (bmp.height * W / bmp.width).coerceAtLeast(1), true)
+        t.shot = small
+        val key = t.key
+        Tabs.later {
+            val d = dir(ctx).apply { mkdirs() }
+            val tmp = File(d, "$key.tmp")
+            tmp.outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            tmp.renameTo(File(d, "$key.png"))
+        }
+    }
+
+    /** Reads the soft pictures of the tabs that have none in memory, then [done] (on the main thread). */
+    fun load(ctx: Context, tabs: List<Tab>, done: () -> Unit) {
+        val want = tabs.filter { it.thumb == null && it.shot == null && !it.isPrivate && !it.blank }
+        if (want.isEmpty()) return
+        val keys = want.map { it to it.key }
+        Tabs.later {
+            val got = keys.mapNotNull { (t, k) ->
+                val f = File(dir(ctx), "$k.png")
+                if (!f.exists()) null else android.graphics.BitmapFactory.decodeFile(f.path)?.let { t to it }
+            }
+            if (got.isNotEmpty()) main.post { for ((t, b) in got) if (t.shot == null) t.shot = b; done() }
+        }
+    }
+
+    /** Takes away the pictures of tabs that aren't open any more. */
+    fun prune(ctx: Context, keep: Set<String>) {
+        dir(ctx).listFiles()?.forEach { f -> if (f.name.substringBefore('.') !in keep) f.delete() }
+    }
+
+    fun forgetAll(ctx: Context) { Tabs.later { dir(ctx).listFiles()?.forEach { it.delete() } } }
 }
