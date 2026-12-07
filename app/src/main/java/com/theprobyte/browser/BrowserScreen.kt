@@ -838,10 +838,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (t.blank || w == null || !w.isLaidOut || w.width == 0) { done(); return }
         val at = IntArray(2)
         w.getLocationInWindow(at)
-        // The whole page as it shows (what's below the screen's foot isn't there to take), sharp enough for a big card.
+        // The page's top as it shows (a card shows no more; a loaded tab grows as the page itself), sharp enough for a
+        // big card. Taller, the emulator the screenshots are taken on stopped answering.
         val stageAt = IntArray(2)
         stage.getLocationInWindow(stageAt)
-        val bottomEdge = minOf(at[1] + w.height, stageAt[1] + stage.height, height)
+        val bottomEdge = minOf(at[1] + w.height, stageAt[1] + stage.height, height, maxOf(at[1], 0) + (w.width * 1.5f).toInt())
         val src = Rect(at[0], maxOf(at[1], 0), at[0] + w.width, bottomEdge)
         if (src.height() < 8) { done(); return }
         val bmp = Bitmap.createBitmap((src.width() / Shots.SCALE).toInt().coerceAtLeast(1), (src.height() / Shots.SCALE).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
