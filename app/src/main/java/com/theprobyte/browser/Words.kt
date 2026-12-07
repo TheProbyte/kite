@@ -35,6 +35,7 @@ object Help {
         "Hold the address" to "Copy or share the page's link, change it, or go to what's copied",
         "Hold a link or a picture" to "Peek at it over this page, open it in a new tab or behind this one, copy or share it, save a picture",
         "Pull past the top of a page" to "Reloads it: let go once the circle lights (Settings › Pages)",
+        "Swipe up on the dock" to "Your tabs come up out of it, following your finger; let go early and they sink back. From the thin line too",
         "Hold the line" to "The thin line at the bottom takes you back to the top of the page",
         "Flick the dock down" to "It melts into the thin line at the bottom; it also melts by itself after a few seconds (Settings › Pages)",
         "Tap the line" to "The thin line at the bottom brings the dock back up, as does scrolling up a little",

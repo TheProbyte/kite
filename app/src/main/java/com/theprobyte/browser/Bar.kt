@@ -167,41 +167,6 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     }
 }
 
-/** The tabs button: two glass cards with how many tabs are open on the front one. */
-class TabCount(ctx: Context, onTap: (View) -> Unit) : View(ctx), Lit {
-    private val d = resources.displayMetrics.density
-    private val lens = Lens(d)
-    override val touch get() = lens.touch
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.8f * d; color = Retro.withAlpha(Retro.INK, 0.85f) }
-    private val num = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 12f * d; color = Retro.INK; textAlign = Paint.Align.CENTER; fontFeatureSettings = "tnum" }
-    private val r = RectF()
-    var count = 1
-        set(v) { field = v; contentDescription = "$v tabs"; invalidate() }
-
-    init {
-        background = lens
-        Ui.pressable(this, 0.9f)
-        setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); onTap(it) }
-        contentDescription = "Tabs"
-    }
-
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((48 * d).toInt(), (48 * d).toInt())
-
-    override fun onDraw(c: Canvas) {
-        val cx = width / 2f
-        val cy = height / 2f
-        val s = 17 * d
-        r.set(cx - s / 2 - 1.5f * d, cy - s / 2 + 1.5f * d, cx + s / 2 - 1.5f * d, cy + s / 2 + 1.5f * d)
-        c.drawRoundRect(r, 4 * d, 4 * d, ink)
-        ink.alpha = 120
-        c.drawLine(r.left + 3 * d, r.top - 3 * d, r.right + 3 * d - 4 * d, r.top - 3 * d, ink)
-        c.drawLine(r.right + 3 * d, r.top - 3 * d + 4 * d, r.right + 3 * d, r.bottom - 3 * d, ink)
-        ink.alpha = 217
-        val n = if (count > 99) ":)" else count.toString()
-        c.drawText(n, r.centerX(), r.centerY() + num.textSize * 0.36f, num)
-    }
-}
-
 /**
  * A site's tile: its icon on glass, or its 2 letters in a colour of its own (the same site, the same colour),
  * as Vault draws an item without a picture.

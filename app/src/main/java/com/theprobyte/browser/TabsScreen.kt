@@ -29,6 +29,10 @@ import kotlin.math.roundToInt
  * the start by themselves; tap it to tidy them one by one ([TidyScreen]). A tab making sound sits above, with
  * pause and mute. The dock: back, Tabs or Private (each its own carousel; private ones are closed and
  * forgotten together with a hold), + for a new one, and more.
+ *
+ * It comes up out of the dock: a swipe up on it ([BrowserScreen]) draws this in as far as the finger has gone
+ * ([reveal]): the page blurs and dims behind, the carousel rises and its cards spread from the middle. Let go and
+ * it lands ([settle]), or sinks away again. Back, or a tab picked, sends it down the same way.
  */
 @SuppressLint("ViewConstructor")
 class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Screen(host) {
@@ -46,8 +50,16 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val sides = FrameLayout(context)
 
     override val way: Way get() = Way.FADE
+    /** Over the browser, which stays in view under it while it comes and goes. */
+    override val glass: Boolean get() = true
+
+    /** How far it has come in: 0, the page as it was; 1, the tabs. */
+    private var openK = 0f
+    private var openRun: Motion.Runner? = null
 
     init {
+        // Nothing of its own behind it: until it has come in, the page under it shows through.
+        background = null
         addView(behind, LayoutParams(Ui.MATCH, Ui.MATCH))
         val head = Ui.vbox(context)
         head.setPadding((6 * d).toInt(), (28 * d).toInt(), 0, (10 * d).toInt())
@@ -92,8 +104,35 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         ride.onPile = { tidy() }
         behind.set(Tabs.now?.thumb)
         build(true)
+        // Its own coming in carries the carousel up, so the cards don't rise a second time.
+        ride.landed()
+        reveal(0f)
         listenForSound()
     }
+
+    /** As far in as [k]: the page behind blurring and dimming, everything else rising from the dock. */
+    fun reveal(k: Float) {
+        openK = k
+        behind.alpha = k.coerceIn(0f, 1f)
+        page.alpha = ((k - 0.1f) / 0.8f).coerceIn(0f, 1f)
+        page.translationY = (1f - k) * 150 * d
+        ride.spread = (0.45f + 0.55f * k).coerceIn(0f, 1.06f)
+    }
+
+    /** Comes the rest of the way in (to 1) or goes back down (to 0), carrying on at [speed] (per second). */
+    fun settle(to: Float, speed: Float = 0f, done: () -> Unit = {}) {
+        openRun?.cancel()
+        val s = if (to >= 1f) Motion.sheet(openK) else Motion.leave(openK)
+        s.snap(openK, speed)
+        s.to(to)
+        openRun = Motion.run(this, s, { reveal(it) }, done)
+    }
+
+    override fun leave(done: () -> Unit) = settle(0f, done = done)
+
+    override fun backPull(p: Float, fromLeft: Boolean) { openRun?.cancel(); reveal(1f - 0.3f * p) }
+
+    override fun backSettle() = settle(1f)
 
     override fun onLeaving() { browser.onTop() }
 
@@ -257,6 +296,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private class Behind(ctx: Context) : View(ctx) {
         private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val veil = Paint().apply { color = Retro.withAlpha(Retro.BG, 0.76f) }
+        /** The foot of the picture fading into the background, so no edge shows where it ends. */
+        private val foot = Paint()
+        private var footFor = -1f
         private val r = RectF()
         private var b: Bitmap? = null
 
@@ -274,6 +316,14 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 val s = width / bmp.width.toFloat()
                 r.set(0f, 0f, width.toFloat(), bmp.height * s)
                 c.drawBitmap(bmp, null, r, pic)
+                if (r.bottom < height) {
+                    val top = r.bottom - r.height() * 0.22f
+                    if (footFor != r.bottom) {
+                        footFor = r.bottom
+                        foot.shader = android.graphics.LinearGradient(0f, top, 0f, r.bottom, Retro.withAlpha(Retro.BG, 0f), Retro.BG, android.graphics.Shader.TileMode.CLAMP)
+                    }
+                    c.drawRect(0f, top, width.toFloat(), r.bottom + 1f, foot)
+                }
             }
             c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
         }
@@ -304,6 +354,9 @@ class TabRide(ctx: Context) : View(ctx) {
     private var runner: Motion.Runner? = null
     var center = 0
         private set
+    /** How far the cards have spread out from the middle (less while the tabs are coming in). */
+    var spread = 1f
+        set(v) { if (field != v) { field = v; invalidate() } }
 
     private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -333,6 +386,9 @@ class TabRide(ctx: Context) : View(ctx) {
         contentDescription = "Tabs. Slide sideways to go through them"
         go()
     }
+
+    /** Already in place: no rising in of its own. */
+    fun landed() { rise.snap(1f) }
 
     private fun go() {
         runner?.cancel()
@@ -371,7 +427,7 @@ class TabRide(ctx: Context) : View(ctx) {
         val h = bigH + (sideH - bigH) * k - if (a > 1f) (a - 1f) * 22 * d else 0f
         // Beyond the cards beside the middle, the rest close up, so the next one out peeks in at the edge.
         val dx = if (a <= 1f) step * a else step + 75 * d * (a - 1f)
-        val cx = width / 2f + if (o < 0) -dx else dx
+        val cx = width / 2f + (if (o < 0) -dx else dx) * spread
         val bottom = height - 10 * d - 22 * d * k
         val up = (1f - rise.value) * (60 * d + 30 * d * a)
         r.set(cx - w / 2, bottom - h + up, cx + w / 2, bottom + up)

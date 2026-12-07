@@ -41,6 +41,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     companion object {
         /** How long the dock stays up before it melts (screenshots hold it up longer). */
         var meltAfterMs = 3500L
+        /** The dock's "Show tabs" for TalkBack, in place of the swipe up. */
+        private const val SHOW_TABS = 0x4b17e
     }
 
     private val d = resources.displayMetrics.density
@@ -57,7 +59,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val bar = Ui.hbox(context)
     private val backButton = RoundButton(context, Glyphs.G.BACK) { goBack() }
     val pill = AddressPill(context, onOpen = { openAddress() }, onReload = { reloadOrStop() }, onSwipe = { step(it) }, onHold = { linkMenu() })
-    private val tabsButton = TabCount(context) { openTabs() }
     private val menuButton = RoundButton(context, Glyphs.G.MORE) { menu() }
     // Find on the page: the dock's row turns into this while it's open.
     private val findRow = Ui.hbox(context)
@@ -114,8 +115,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.addView(backButton)
         bar.addView(pill, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
-        bar.addView(tabsButton)
-        bar.addView(menuButton, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
+        bar.addView(menuButton)
         dock.addView(bar, Ui.lp())
         buildFind()
         dock.addView(findRow, Ui.lp())
@@ -124,6 +124,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.addView(pickRow, Ui.lp())
         pickRow.visibility = View.GONE
         line.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); showDock() }
+        // A swipe up from the line brings the tabs up, as from the dock.
+        line.setOnTouchListener { v, e -> riser.onLine(v, e) }
         // Holding the line goes back to the top of the page.
         line.setOnLongClickListener {
             Buzz.buzz(it, Buzz.Kind.LONG)
@@ -286,10 +288,21 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
         init { orientation = VERTICAL }
 
+        // With nothing to see for it, the swipe up is offered to TalkBack as an action of the dock's.
+        override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(SHOW_TABS, "Show tabs"))
+        }
+
+        override fun performAccessibilityAction(action: Int, args: android.os.Bundle?): Boolean {
+            if (action == SHOW_TABS) { openTabs(); return true }
+            return super.performAccessibilityAction(action, args)
+        }
+
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> main.removeCallbacks(meltLater)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dockShown && !dragging) meltSoon()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dockShown && !dragging && !riser.active) meltSoon()
             }
             return super.dispatchTouchEvent(e)
         }
@@ -307,17 +320,23 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> start(e)
-                MotionEvent.ACTION_MOVE -> { vt?.addMovement(e); if (wantsDrag(e)) { dragging = true; dockRun?.cancel(); return true } }
+                MotionEvent.ACTION_DOWN -> { start(e); riser.down(e) }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    if (wantsDrag(e)) { dragging = true; dockRun?.cancel(); return true }
+                    if (riser.wants(e)) { riser.begin(); return true }
+                }
             }
             return false
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (riser.active) { riser.touch(e); return true }
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> start(e)
+                MotionEvent.ACTION_DOWN -> { start(e); riser.down(e) }
                 MotionEvent.ACTION_MOVE -> {
                     vt?.addMovement(e)
+                    if (!dragging && riser.wants(e)) { riser.begin(); return true }
                     if (!dragging && wantsDrag(e)) { dragging = true; dockRun?.cancel() }
                     if (dragging) {
                         meltK = ((e.rawY - y0 - slop) / (height * 1.1f)).coerceIn(0f, 1f)
@@ -333,6 +352,123 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             }
             return true
         }
+    }
+
+    /**
+     * A swipe up from the dock (or the line) brings the tabs up under the finger: the tabs page is put over the
+     * browser at once and drawn in as far as the finger has gone ([TabsScreen.reveal]), the dock lifting and
+     * fading into it. Let go past a third, or flicked up, it lands; otherwise it sinks back and is gone.
+     */
+    private inner class Riser {
+        private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        var active = false
+            private set
+        private var x0 = 0f
+        private var y0 = 0f
+        private var k = 0f
+        private var vt: android.view.VelocityTracker? = null
+        private var screen: TabsScreen? = null
+        /** Let go before the tabs page was ready: whether it should land, and how fast it was going. */
+        private var endedEarly: Pair<Boolean, Float>? = null
+
+        /** How far up the finger goes for the tabs to be all the way in. */
+        private val reach get() = height * 0.42f
+
+        fun down(e: MotionEvent) {
+            x0 = e.rawX; y0 = e.rawY
+            vt?.recycle()
+            vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+        }
+
+        fun wants(e: MotionEvent): Boolean {
+            if (active || host.top() !== this@BrowserScreen) return false
+            if (findRow.visibility == View.VISIBLE || pickRow.visibility == View.VISIBLE || full.visibility == View.VISIBLE) return false
+            val up = y0 - e.rawY
+            return up > slop && up > abs(e.rawX - x0) * 1.2f
+        }
+
+        fun begin() {
+            active = true
+            k = 0f
+            screen = null
+            endedEarly = null
+            main.removeCallbacks(meltLater)
+            dockRun?.cancel()
+            Buzz.buzz(this@BrowserScreen, Buzz.Kind.SOFT)
+            // The picture of the page is taken first (a frame or so), then the tabs page goes on top.
+            thumbNow {
+                val s = TabsScreen(host, this@BrowserScreen)
+                s.reveal(k)
+                host.push(s)
+                screen = s
+                endedEarly?.let { (land, v) -> finish(land, v) }
+            }
+        }
+
+        fun touch(e: MotionEvent) {
+            vt?.addMovement(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    k = ((y0 - e.rawY - slop) / reach).coerceIn(0f, 1.08f)
+                    lift(k)
+                    screen?.reveal(k)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val vy = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
+                    vt?.recycle(); vt = null
+                    val land = e.actionMasked == MotionEvent.ACTION_UP && vy < 500 * d && (k > 0.3f || vy < -700 * d)
+                    val speed = -vy / reach
+                    active = false
+                    if (screen == null) endedEarly = land to speed else finish(land, speed)
+                }
+            }
+        }
+
+        private fun finish(land: Boolean, speed: Float) {
+            val s = screen ?: return
+            screen = null
+            if (land) {
+                Buzz.buzz(this@BrowserScreen, Buzz.Kind.TICK)
+                s.settle(1f, speed)
+            } else {
+                // Back down: the tabs page sinks away, the dock settles where it was.
+                if (host.top() === s) host.pop()
+                lift(k)
+                val back = Motion.leave(k)
+                back.snap(k, speed)
+                back.to(0f)
+                Motion.run(dock, back, { lift(it.coerceAtLeast(0f)) })
+            }
+        }
+
+        /** The line's own touches: a swipe up is taken from it; anything else is left for its tap and hold. */
+        fun onLine(v: View, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { down(e); return false }
+                MotionEvent.ACTION_MOVE -> {
+                    if (active) { touch(e); return true }
+                    vt?.addMovement(e)
+                    if (wants(e)) {
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        begin()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (active) { touch(e); return true }
+            }
+            return false
+        }
+    }
+
+    private val riser = Riser()
+
+    /** The dock (or the line) on its way up into the tabs, [k] of the way. */
+    private fun lift(k: Float) {
+        applyMelt(meltK)
+        dock.translationY -= k * 56 * d
+        dock.alpha *= (1f - k * 1.3f).coerceIn(0f, 1f)
+        line.alpha = (1f - k * 1.5f).coerceIn(0f, 1f)
     }
 
     // ---- Tabs ----
@@ -391,7 +527,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now
         pill.set(t)
         if (t != null && !t.blank) line.set(Address.shown(t.url), t.url.startsWith("http:"))
-        tabsButton.count = Tabs.all.size
         backButton.alpha = if (t != null && (t.web?.canGoBack() == true || t.opener != 0L)) 1f else 0.45f
     }
 
@@ -543,8 +678,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         } catch (e: Exception) { done() }
     }
 
+    /** The tabs, coming up out of the dock by themselves (not following a finger). */
     private fun openTabs() {
-        thumbNow { host.push(TabsScreen(host, this)) }
+        thumbNow {
+            val s = TabsScreen(host, this)
+            host.push(s)
+            lift(1f)
+            s.settle(1f)
+        }
     }
 
     fun openAddress(text: String? = null) = host.push(AddressScreen(host, this, text))
@@ -583,6 +724,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         t.web?.let { Web.apply(it, t, prefs) }
         fitStage()
         sayTab()
+        // Back from the tabs: the dock as it was before it lifted into them.
+        line.alpha = 1f
+        applyMelt(meltK)
         showDock()
     }
 
@@ -832,6 +976,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun demoMenu() = menu()
     fun demoLinkMenu() = linkMenu()
     fun demoTabs() = openTabs()
+    /** The tabs caught half way up, as a swipe from the dock would hold them. */
+    fun demoRising(k: Float) {
+        thumbNow {
+            val s = TabsScreen(host, this)
+            s.reveal(k)
+            host.push(s)
+            lift(k)
+        }
+    }
     fun demoMelt() = hideDock()
     fun demoReader() { Tabs.now?.let { reader(it) } }
     fun demoSite() { Tabs.now?.let { siteSheet(it) } }
