@@ -49,6 +49,11 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val foot = FrameLayout(context)
     private var privateSide = Tabs.now?.isPrivate == true
     private val sides = FrameLayout(context)
+    /** Every tab at once, two across (a pinch in on the carousel, or more's See them all at once). */
+    private val grid = TabGrid(context)
+    /** How far the carousel has zoomed out into the grid: 0, the carousel; 1, the grid. */
+    private var gridK = 0f
+    private var gridRun: Motion.Runner? = null
 
     override val way: Way get() = Way.FADE
     /** Over the browser, which stays in view under it while it comes and goes. */
@@ -74,19 +79,20 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         head.addView(sub, Ui.lp(top = (2 * d).toInt()))
         page.content.setPadding((14 * d).toInt(), 0, (14 * d).toInt(), (6 * d).toInt())
         page.content.addView(head, Ui.lp())
-        playing.visibility = View.GONE
-        page.content.addView(playing, Ui.lp(top = (10 * d).toInt(), bottom = (6 * d).toInt()))
         page.content.addView(name, Ui.lp(top = (18 * d).toInt()))
         page.content.addView(where, Ui.lp(top = (2 * d).toInt()))
         // The carousel runs edge to edge, out past the page's own margins.
         page.content.addView(ride, LinearLayout.LayoutParams(Ui.MATCH, (300 * d).toInt()).apply {
             leftMargin = (-14 * d).toInt(); rightMargin = (-14 * d).toInt(); topMargin = (8 * d).toInt()
         })
+        // A tab making sound: under the tabs, nearest the thumb.
+        playing.visibility = View.GONE
+        page.content.addView(playing, Ui.lp(top = (8 * d).toInt()))
         page.content.addView(foot, Ui.lp(h = (52 * d).toInt(), top = (4 * d).toInt()))
 
         val bar = Ui.hbox(context)
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.addView(RoundButton(context, Glyphs.G.BACK) { host.pop() }.apply { size = 48 })
+        bar.addView(RoundButton(context, Glyphs.G.BACK) { if (gridK > 0f) toGrid(0f) else host.pop() }.apply { size = 48 })
         bar.addView(sides, LinearLayout.LayoutParams(0, (48 * d).toInt(), 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
         bar.addView(RoundButton(context, Glyphs.G.PLUS, filled = true) {
             host.pop()
@@ -98,18 +104,31 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             val rows = ArrayList<MenuPop.Row>()
             if (!privateSide) rows.add(MenuPop.Row("New private tab", Glyphs.G.EYE, color = Retro.TEAL) { host.pop(); browser.newTab(isPrivate = true) })
             if (Tabs.all.any { Tabs.old(it) }) rows.add(MenuPop.Row("Tidy last week's tabs", Glyphs.G.LAYERS) { tidy() })
+            if (gridK < 0.5f) rows.add(MenuPop.Row("See them all at once", Glyphs.G.TABS) { toGrid(1f) })
             rows.add(MenuPop.Row("Close every tab", Glyphs.G.CLOSE, color = Retro.BRICK, gap = rows.isNotEmpty()) { host.pop(); browser.closeAll() })
             MenuPop(context, v, rows, { host.note(it) }).open(this)
         }
         bar.addView(more, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
         page.dock.addView(bar, Ui.lp())
         addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
+        // Every tab at once: over the page's words, under its dock (which fades the cards going under it).
+        grid.visibility = View.INVISIBLE
+        page.addView(grid, 1, LayoutParams(Ui.MATCH, Ui.MATCH))
         addView(morph, LayoutParams(Ui.MATCH, Ui.MATCH))
+        // A card flicked up to close leaves through the page's top, fading, never cut off at an edge.
+        var up = ride.parent
+        while (up is android.view.ViewGroup && up !== this) { up.clipChildren = false; up.clipToPadding = false; up = up.parent }
 
         ride.onCenter = { sayCenter() }
         ride.onOpen = { t, r -> open(t, r) }
         ride.onClose = { t -> closeOne(t) }
         ride.onPile = { tidy() }
+        ride.onPullStart = { t, r -> pullStart(t, r) }
+        ride.onPull = { k -> zoomAt(k) }
+        ride.onPullEnd = { go, speed -> pullEnd(go, speed) }
+        grid.onOpen = { t, r -> open(t, r, grid) }
+        grid.onClose = { t -> closeOne(t) }
+        grid.onPile = { tidy() }
         behind.set(Tabs.now?.thumb)
         build(true)
         // Tabs not loaded since a restart show their soft pictures from last time.
@@ -121,13 +140,18 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     }
 
     /** As far in as [k]: the page behind blurring and dimming, the dock's glass becoming the middle card, the rest rising. */
-    fun reveal(k: Float) {
+    fun reveal(k0: Float) {
+        // Never past all the way in, so letting go there has nothing left to do.
+        val k = k0.coerceIn(0f, 1f)
         openK = k
         browser.lift(k)
+        browser.handed = true
         val t = ride.items.getOrNull(ride.center) ?: Tabs.now
+        if (morph.tab !== t || !morph.on) morph.dock = browser.dockPicture()
         morph.tab = t
+        morph.zoom = false
         morph.k = k
-        morph.on = k < 1f || openRun != null
+        morph.on = k < 1f
         ride.hidden = if (morph.on) t else null
         morph.invalidate()
         // The page behind goes soft and dim first, so the tabs never come in over its words.
@@ -136,75 +160,261 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         browser.frost = (k * 1.7f).coerceIn(0f, 1f)
         page.alpha = ((k - 0.3f) / 0.6f).coerceIn(0f, 1f)
         page.translationY = (1f - k) * 200 * d
-        ride.spread = (0.45f + 0.55f * k).coerceIn(0f, 1.06f)
+        ride.spread = 0.45f + 0.55f * k
     }
 
     /** Comes the rest of the way in (to 1) or goes back down (to 0), carrying on at [speed] (per second). */
     fun settle(to: Float, speed: Float = 0f, done: () -> Unit = {}) {
-        openRun?.cancel()
-        val s = if (to >= 1f) Motion.sheet(openK) else Motion.leave(openK)
-        s.snap(openK, speed)
+        openRun?.cancel(); openRun = null
+        if (to >= 1f && openK >= 0.999f) { reveal(1f); done(); return }
+        // Landing never overshoots: no spring back from past the end, so nothing pops once you let go.
+        val s = if (to >= 1f) Motion.settle(openK) else Motion.leave(openK)
+        s.snap(openK, if (to >= 1f) speed.coerceIn(0f, 18f * (1f - openK)) else speed.coerceAtMost(0f))
         s.to(to)
         var run: Motion.Runner? = null
         run = Motion.run(this, s, { reveal(it) }) {
             if (openRun === run) openRun = null
-            // Landed: the middle card is the carousel's own again.
-            if (to >= 1f) reveal(1f)
+            if (to >= 1f) reveal(1f) else browser.handed = false
             done()
         }
         openRun = run
     }
 
     override fun leave(done: () -> Unit) {
+        gridRun?.cancel()
         val t = opening
-        if (t == null) settle(0f, done = done) else grow(done)
+        when {
+            t != null -> grow(done)
+            // From the grid, the page simply fades away (the carousel's card isn't where the dock can take it).
+            gridK > 0f -> {
+                browser.handed = false
+                val s = Motion.leave(1f)
+                s.to(0f)
+                Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f); browser.frost = a; browser.lift(a) }, done)
+            }
+            else -> settle(0f, done = done)
+        }
     }
 
-    /** [t] picked, its card at [r] (in the carousel): its page goes under, and the card grows into it. */
-    private fun open(t: Tab, r: RectF) {
+    /** Where [r], in [v]'s own place, is on this page. */
+    private fun toMine(v: View, r: RectF, out: RectF) {
+        v.getLocationInWindow(at); getLocationInWindow(me)
+        out.set(r)
+        out.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat())
+    }
+
+    /** [t] picked, its card at [r] (in [v]): its page goes under, and the card grows into it. */
+    private fun open(t: Tab, r: RectF, v: View = ride) {
         if (opening != null) return
         openRun?.cancel(); openRun = null
-        ride.getLocationInWindow(at); getLocationInWindow(me)
-        morph.from.set(r)
-        morph.from.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat())
-        browser.pageRect(morph.to)
+        zoomFrom(t, r, v)
         opening = t
-        morph.tab = t
-        morph.zoom = true
-        morph.k = 0f
-        morph.on = true
-        ride.hidden = t
+        openSpeed = 0f
         browser.select(Tabs.all.indexOf(t))
         host.pop()
     }
 
-    /** The picked card growing into the page: the tabs page fades from round it, then the picture into the page. */
+    /** The card for [t] at [r] (in [v]) starts growing toward the page; nothing chosen yet. */
+    private fun zoomFrom(t: Tab, r: RectF, v: View) {
+        toMine(v, r, morph.from)
+        browser.pageRect(morph.to)
+        morph.tab = t
+        morph.zoom = true
+        morph.dock = null
+        morph.k = 0f
+        morph.on = true
+        morph.alpha = 1f
+        ride.hidden = t
+        grid.hidden = t
+        // The dock comes back with the page, so it's the browser's own again.
+        browser.handed = false
+    }
+
+    /** The picked card [z] of the way to filling the page: the tabs page fading from round it, the dock coming back. */
+    private fun zoomAt(z: Float) {
+        val k = z.coerceIn(0f, 1f)
+        morph.k = k
+        morph.invalidate()
+        behind.alpha = 1f - k
+        browser.frost = 1f - k
+        page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
+        browser.lift(1f - k)
+    }
+
+    /** How fast the card was moving when it was let go (into its page), so the growing carries on from the finger. */
+    private var openSpeed = 0f
+    /** Pulling the middle card down: the tab that was on before, for if it's let go back. */
+    private var pullWas: Tab? = null
+    private var pullRun: Motion.Runner? = null
+
+    /** The middle card pulled down: it grows toward its page under the finger, its page already under it. */
+    private fun pullStart(t: Tab, r: RectF): Boolean {
+        if (opening != null || openRun != null || gridK > 0f) return false
+        pullRun?.cancel(); pullRun = null
+        zoomFrom(t, r, ride)
+        pullWas = Tabs.now
+        if (t !== Tabs.now) browser.select(Tabs.all.indexOf(t))
+        return true
+    }
+
+    /** Let go: on into the page (carrying the finger's speed) or back into the carousel. */
+    private fun pullEnd(go: Boolean, speed: Float) {
+        val t = morph.tab ?: return
+        if (go) {
+            Buzz.buzz(this, Buzz.Kind.TICK)
+            opening = t
+            openSpeed = speed
+            host.pop()
+            return
+        }
+        val s = Motion.settle(morph.k)
+        s.snap(morph.k, speed.coerceAtMost(0f))
+        s.to(0f)
+        pullRun = Motion.run(this, s, { zoomAt(it) }) {
+            pullRun = null
+            morph.on = false
+            ride.hidden = null
+            grid.hidden = null
+            pullWas?.let { w -> if (w !== Tabs.now && w in Tabs.all) browser.select(Tabs.all.indexOf(w)) }
+            pullWas = null
+            reveal(1f)
+        }
+    }
+
+    /** The picked card growing into the page, from wherever it is: the tabs page fades from round it, then the picture into the page. */
     private fun grow(done: () -> Unit) {
-        val s = Motion.sheet(0f)
+        pullRun?.cancel(); pullRun = null
+        val from = morph.k
+        val s = Motion.settle(from)
+        // Eased all the way in: never past the page and back.
+        s.snap(from, openSpeed.coerceIn(0f, 18f * (1f - from)))
         s.to(1f)
-        Motion.run(this, s, { z ->
-            morph.k = z
-            morph.invalidate()
-            val k = z.coerceIn(0f, 1f)
-            behind.alpha = 1f - k
-            browser.frost = 1f - k
-            page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
-            // The dock comes back as the page lands.
-            browser.lift(1f - k)
-        }) {
+        Motion.run(this, s, { z -> zoomAt(z) }) {
+            zoomAt(1f)
             val f = Motion.leave(1f)
             f.to(0f)
             Motion.run(this, f, { a -> morph.alpha = a.coerceIn(0f, 1f) }, done)
         }
     }
 
-    override fun backPull(p: Float, fromLeft: Boolean) { openRun?.cancel(); reveal(1f - 0.3f * p) }
+    override fun backPull(p: Float, fromLeft: Boolean) { if (gridK == 0f && opening == null) { openRun?.cancel(); reveal(1f - 0.3f * p) } }
 
-    override fun backSettle() = settle(1f)
+    override fun backSettle() { if (gridK == 0f && opening == null) settle(1f) }
 
-    override fun onLeaving() { browser.onTop() }
+    /** Back from the grid goes to the carousel first. */
+    override fun onBack(): Boolean {
+        if (gridK > 0f && opening == null) { toGrid(0f); return true }
+        return false
+    }
+
+    override fun onLeaving() { browser.handed = false; browser.onTop() }
 
     override fun onShown() { build(false) }
+
+    /** Screenshots: the grid, [g] of the way out of the carousel. */
+    fun demoGrid(g: Float) { postDelayed({ if (g >= 1f) toGrid(1f) else { gridBegin(); gridAt(g) } }, 900) }
+
+    /** Screenshots: the middle card pulled [k] of the way into its page. */
+    fun demoPull(k: Float) {
+        postDelayed({
+            val t = ride.items.getOrNull(ride.center) ?: return@postDelayed
+            val r = RectF()
+            ride.restRect(r)
+            if (pullStart(t, r)) zoomAt(k)
+        }, 900)
+    }
+
+    // ---- Every tab at once ----
+
+    /** Zooms out to the grid (1) or back into the carousel (0), carrying on at [speed]. */
+    private fun toGrid(to: Float, speed: Float = 0f) {
+        gridRun?.cancel()
+        if (gridK == 0f && to > 0f) gridBegin()
+        val s = Motion.settle(gridK)
+        s.snap(gridK, if (to > gridK) speed.coerceIn(0f, 18f * (1f - gridK)) else speed.coerceIn(-18f * gridK, 0f))
+        s.to(to)
+        var run: Motion.Runner? = null
+        run = Motion.run(this, s, { gridAt(it) }) { if (gridRun === run) gridRun = null; gridAt(to) }
+        gridRun = run
+    }
+
+    /** The grid made ready: its cards laid out round the middle card, which it zooms out from. */
+    private fun gridBegin() {
+        val r = RectF()
+        ride.restRect(r)
+        ride.getLocationInWindow(at); grid.getLocationInWindow(me)
+        r.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat())
+        grid.foot = (page.dock.top + page.dock.translationY - grid.top)
+        grid.set(ride.items, ride.center, ride.pileCount, true)
+        grid.anchor(r)
+        grid.title = title.text.toString()
+    }
+
+    /** [g] of the way from the carousel to the grid: the carousel fades, the grid's cards come in round the middle one. */
+    private fun gridAt(g0: Float) {
+        val g = g0.coerceIn(0f, 1f)
+        gridK = g
+        grid.g = g
+        grid.visibility = if (g > 0f) View.VISIBLE else View.INVISIBLE
+        page.content.alpha = (1f - g * 2.2f).coerceIn(0f, 1f)
+        page.content.visibility = if (g >= 1f) View.INVISIBLE else View.VISIBLE
+        ride.hidden = if (g > 0f) ride.items.getOrNull(ride.center) else null
+        if (g == 0f) grid.hidden = null
+    }
+
+    // A pinch on the carousel zooms out to every tab; a spread on the grid zooms back in.
+    private var pinching = false
+    private var span0 = 0f
+    private var pinchFrom = 0f
+    private var pinchLast = 0f
+    private var pinchT = 0L
+    private var pinchV = 0f
+
+    private fun span(e: MotionEvent): Float {
+        if (e.pointerCount < 2) return 0f
+        val dx = e.getX(0) - e.getX(1); val dy = e.getY(0) - e.getY(1)
+        return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (!pinching && e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 &&
+            openK >= 1f && opening == null && morph.on.not() && ride.items.isNotEmpty() && page.alpha > 0.9f) {
+            pinching = true
+            gridRun?.cancel(); gridRun = null
+            // What the first finger had started (a slide, a pull) is called off.
+            val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(c); c.recycle()
+            if (gridK == 0f) gridBegin()
+            span0 = span(e).coerceAtLeast(1f)
+            pinchFrom = gridK
+            pinchLast = gridK; pinchT = e.eventTime; pinchV = 0f
+            return true
+        }
+        if (!pinching) return super.dispatchTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> if (e.pointerCount >= 2) {
+                val raw = pinchFrom + (1f - span(e) / span0) * 2.4f
+                // Past either end it gives a little, like rubber.
+                val g = when { raw < 0f -> raw * 0.15f; raw > 1f -> 1f + (raw - 1f) * 0.15f; else -> raw }.coerceIn(0f, 1f)
+                val dt = (e.eventTime - pinchT).coerceAtLeast(1L) / 1000f
+                pinchV = pinchV * 0.5f + (g - pinchLast) / dt * 0.5f
+                pinchLast = g; pinchT = e.eventTime
+                gridAt(g)
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (e.actionMasked == MotionEvent.ACTION_POINTER_UP && e.pointerCount > 2) return true
+                val land = if (abs(pinchV) > 1.2f) pinchV > 0f else gridK > 0.4f
+                if (land != (pinchFrom > 0.5f)) Buzz.buzz(this, Buzz.Kind.SOFT)
+                toGrid(if (land) 1f else 0f, pinchV)
+                pinching = e.actionMasked == MotionEvent.ACTION_POINTER_UP
+                if (pinching) pinchV = 0f
+            }
+            else -> {}
+        }
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) pinching = false
+        // Once a pinch has begun the rest of it is the pinch's (a finger left behind does nothing).
+        if (e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount < 2) return true
+        return true
+    }
 
     /** What the carousel holds: this side's tabs (last week's folded into the pile, first), and where to start. */
     private fun build(first: Boolean) {
@@ -225,6 +435,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             old.isNotEmpty() -> "${old.size} from last week folded away"
             else -> ""
         }
+        if (gridK > 0f) { grid.set(items, ride.center, old.size, false); grid.title = title.text.toString() }
         sayCenter()
         sayFoot()
         saySides()
@@ -361,15 +572,18 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     }
 
     /**
-     * One card on the move, drawn over everything: coming in, the dock's glass narrows and rises into the middle
-     * card, the page showing through as the glass clears ([k] 0 at the dock, 1 at the card); picked ([zoom]), the
-     * card grows into the page, fitting its width as it goes, so the page itself takes over where it lands.
+     * One card on the move, drawn over everything. Coming in, it is the dock itself: its glass stretching up and
+     * narrowing into the middle card while its buttons shrink with it and fade, the tab's page clearing through the
+     * glass ([k] 0 at the dock, 1 at the card). Picked ([zoom]), the card grows into the page, fitting its width as it
+     * goes, so the page itself takes over where it lands.
      */
     private inner class Morph : View(context) {
         var on = false
         var zoom = false
         var k = 0f
         var tab: Tab? = null
+        /** The dock's buttons as they were when it was handed over (null: it was melted into the line). */
+        var dock: android.graphics.RenderNode? = null
         val from = RectF()
         val to = RectF()
         private val now = RectF()
@@ -377,6 +591,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         private val glass = Paint(Paint.ANTI_ALIAS_FLAG)
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d; color = Retro.MUSTARD }
+        private val clip = Path()
 
         private fun step(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
@@ -384,8 +599,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             val t = tab ?: return
             if (!on) return
             val radius: Float
+            val kk = k.coerceIn(0f, 1f)
+            // The shape moves on an eased path: quick to leave the dock, gentle into the card.
+            val m: Float
             if (zoom) {
-                radius = 16 * d * (1f - k.coerceIn(0f, 1f))
+                radius = 16 * d * (1f - kk)
+                m = kk
             } else {
                 if (ride.width == 0) return
                 // From the dock (or the line) to where the middle card rests once the page is all the way up.
@@ -394,28 +613,48 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 ride.getLocationInWindow(at); getLocationInWindow(me)
                 to.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat() - page.translationY)
                 val start = if (browser.dockUp) 26 * d else 0f
-                radius = start + (16 * d - start) * k.coerceIn(0f, 1f)
+                radius = start + (16 * d - start) * kk
+                m = kk
             }
-            val m = k
             now.set(from.left + (to.left - from.left) * m, from.top + (to.top - from.top) * m,
                 from.right + (to.right - from.right) * m, from.bottom + (to.bottom - from.bottom) * m)
-            // Coming in, it shows at once as the dock's own glass (the dock's buttons fade under it), then clears.
-            val shell = if (zoom) 1f else (k * 8f).coerceIn(0f, 1f)
-            if (shell <= 0f) return
-            val save = c.saveLayerAlpha(now.left - 4 * d, now.top - 4 * d, now.right + 4 * d, now.bottom + 4 * d, (255 * shell).toInt())
-            art.draw(c, t, now, radius, if (zoom) k.coerceIn(0f, 1f) else 0f)
-            val g = if (zoom) 0f else 1f - step(0.12f, 0.7f, k)
-            if (g > 0f) {
-                glass.color = Retro.withAlpha(Retro.SHEET, 0.96f * g)
-                c.drawRoundRect(now, radius, radius, glass)
+            // Its page comes through the glass as it rises (from the dock it starts as glass alone).
+            val seen = if (zoom) 1f else step(0.08f, 0.6f, kk)
+            if (seen > 0f) {
+                if (seen < 1f) {
+                    val save = c.saveLayerAlpha(now.left - 2 * d, now.top - 2 * d, now.right + 2 * d, now.bottom + 2 * d, (255 * seen).toInt())
+                    art.draw(c, t, now, radius, if (zoom) kk else 0f)
+                    c.restoreToCount(save)
+                } else art.draw(c, t, now, radius, if (zoom) kk else 0f)
             }
-            edge.color = Retro.withAlpha(Retro.INK, if (zoom) 0.12f * (1f - k.coerceIn(0f, 1f)) else 0.12f + 0.06f * g)
+            if (!zoom) {
+                // The dock's own glass, clearing as it becomes the card.
+                val g = 1f - step(0.12f, 0.7f, kk)
+                if (g > 0f) {
+                    glass.color = Retro.withAlpha(Retro.SHEET, 0.96f * g)
+                    c.drawRoundRect(now, radius, radius, glass)
+                }
+                // And its buttons, carried up in it: shrinking with its width, staying at its foot, fading as they go.
+                val n = dock
+                val b = 1f - step(0f, 0.42f, kk)
+                if (n != null && b > 0f && n.width > 0) {
+                    val s = now.width() / n.width
+                    clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)
+                    c.save()
+                    c.clipPath(clip)
+                    c.translate(now.left, now.bottom - n.height * s)
+                    c.scale(s, s)
+                    n.alpha = b
+                    c.drawRenderNode(n)
+                    c.restore()
+                }
+                edge.color = Retro.withAlpha(Retro.INK, 0.12f + 0.06f * g)
+            } else edge.color = Retro.withAlpha(Retro.INK, 0.12f * (1f - kk))
             c.drawRoundRect(now, radius, radius, edge)
             if (t === Tabs.now) {
-                val lit = if (zoom) 1f - step(0f, 0.4f, k) else step(0.6f, 1f, k)
+                val lit = if (zoom) 1f - step(0f, 0.4f, kk) else step(0.6f, 1f, kk)
                 if (lit > 0f) { ring.alpha = (255 * lit).toInt(); c.drawRoundRect(now, radius, radius, ring) }
             }
-            c.restoreToCount(save)
         }
     }
 
@@ -478,6 +717,18 @@ class TabRide(ctx: Context) : View(ctx) {
     private val opened = RectF()
     var onClose: (Tab) -> Unit = {}
     var onPile: () -> Unit = {}
+    /** The middle card pulled down: the tabs page takes it from here (true), growing it toward its page. */
+    var onPullStart: (Tab, RectF) -> Boolean = { _, _ -> false }
+    /** How far it's pulled, 0 to 1 (its page). */
+    var onPull: (Float) -> Unit = {}
+    /** Let go: on into its page or not, and how fast (per second). */
+    var onPullEnd: (Boolean, Float) -> Unit = { _, _ -> }
+    private var pulling = false
+    /** The middle card flicked away: closed once it has gone. */
+    private var closing: Tab? = null
+    /** A card taken out: those after it close the gap from where they were (1 to 0, from [gapAt] on). */
+    private val gap = Motion.settle(0f)
+    private var gapAt = Int.MAX_VALUE
 
     /** Which item is in the middle (fractional while moving). */
     private val pos = Motion.follow(0f)
@@ -510,10 +761,30 @@ class TabRide(ctx: Context) : View(ctx) {
     private val step = 100 * d
 
     fun set(list: List<Tab?>, at: Int, first: Boolean) {
+        val was = items
         items = list
         val keep = if (first) at else center.coerceIn(0, max(0, list.size - 1))
-        pos.snap(keep.toFloat())
-        center = keep
+        // One taken out (closed): the cards after it slide over into its place, and the rest stay where they are.
+        var gone = -1
+        if (!first && was.size == list.size + 1 && Motion.on) {
+            gone = list.size
+            for (i in list.indices) if (list[i] !== was[i]) { gone = i; break }
+        }
+        if (gone >= 0) {
+            val p = pos.value
+            gapAt = gone
+            gap.snap(1f); gap.to(0f)
+            val c = if (gone < center) center - 1 else center.coerceAtMost(list.size - 1)
+            pos.snap(if (gone < center) p - 1f else p)
+            pos.to(c.toFloat())
+            center = c.coerceAtLeast(0)
+        } else {
+            gapAt = Int.MAX_VALUE
+            gap.snap(0f)
+            pos.snap(keep.toFloat())
+            center = keep
+        }
+        closing = null
         lift.snap(0f)
         if (first && Motion.on) { rise.snap(0f); rise.to(1f) }
         contentDescription = "Tabs. Slide sideways to go through them"
@@ -536,21 +807,39 @@ class TabRide(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val dt = clock.dt()
-        val moving = lift.step(dt, clock.nowMs) or rise.step(dt, clock.nowMs)
+        val moving = lift.step(dt, clock.nowMs) or rise.step(dt, clock.nowMs) or gap.step(dt, clock.nowMs)
+        // Flicked away: once it has faded out of sight, it's closed.
+        closing?.let { t -> if (lift.value <= -gone * 0.97f) { closing = null; onClose(t) } }
         if (items.isEmpty()) { if (moving) postInvalidateOnAnimation() else clock.rest(); return }
         val p = pos.value
         val newCenter = p.roundToInt().coerceIn(0, items.size - 1)
         if (newCenter != center) { center = newCenter; Buzz.buzz(this, Buzz.Kind.SOFT); onCenter() }
         // Furthest first, so the middle one is drawn on top.
-        val order = items.indices.sortedByDescending { abs(it - p) }
-        for (i in order) {
-            val o = i - p
-            val a = abs(o)
-            if (a > 2.6f) continue
+        val n = items.size
+        if (orderBuf.size < n) orderBuf = IntArray(n * 2)
+        for (i in 0 until n) orderBuf[i] = i
+        // A small insertion sort on a kept array: nothing made per frame.
+        for (i in 1 until n) {
+            val v = orderBuf[i]; val dv = abs(off(v, p)); var j = i - 1
+            while (j >= 0 && abs(off(orderBuf[j], p)) < dv) { orderBuf[j + 1] = orderBuf[j]; j-- }
+            orderBuf[j + 1] = v
+        }
+        for (k in 0 until n) {
+            val i = orderBuf[k]
+            val o = off(i, p)
+            if (abs(o) > 2.6f) continue
             card(c, i, o)
         }
         if (moving) postInvalidateOnAnimation() else clock.rest()
     }
+
+    private var orderBuf = IntArray(16)
+
+    /** How far item [i] is from the middle, with [p] in the middle (a closed card's gap closing included). */
+    private fun off(i: Int, p: Float) = i - p + if (i >= gapAt) gap.value else 0f
+
+    /** How far up a flicked card goes: by then it has shrunk and faded away. */
+    private val gone get() = bigH * 0.85f
 
     /** Where item [o] from the middle sits: its rect into [r]; its alpha returned. */
     private fun place(o: Float): Float {
@@ -559,7 +848,8 @@ class TabRide(ctx: Context) : View(ctx) {
         val w = bigW + (sideW - bigW) * k - if (a > 1f) (a - 1f) * 8 * d else 0f
         val h = bigH + (sideH - bigH) * k - if (a > 1f) (a - 1f) * 22 * d else 0f
         // Beyond the cards beside the middle, the rest close up, so the next one out peeks in at the edge.
-        val dx = if (a <= 1f) step * a else step + 75 * d * (a - 1f)
+        // Halfway between, the two cards stand apart a little more, so neither shows in front of the other as they swap.
+        val dx = if (a <= 1f) step * a + 30 * d * kotlin.math.sin(Math.PI.toFloat() * a) else step + 75 * d * (a - 1f)
         val cx = width / 2f + (if (o < 0) -dx else dx) * spread
         val bottom = height - 10 * d - 22 * d * k
         val up = (1f - rise.value) * (60 * d + 30 * d * a)
@@ -573,8 +863,11 @@ class TabRide(ctx: Context) : View(ctx) {
         val t = items[i]
         // The card the dock's glass is turning into (or growing into its page) is drawn by the tabs page.
         if (t != null && t === hidden) return
-        if (i == center && abs(o) < 0.5f && lift.value != 0f) lifted(r)
-        if (i == center && lift.value < 0f) alpha *= (1f + lift.value / (height * 0.9f)).coerceIn(0f, 1f)
+        if (i == center && abs(o) < 0.5f && lift.value != 0f) {
+            lifted(r)
+            // Flicked up, it shrinks and fades as it goes, gone well before any edge.
+            if (lift.value < 0f) { val f = (-lift.value / gone).coerceIn(0f, 1f); alpha *= (1f - f) * (1f - f * 0.3f) }
+        }
         if (alpha <= 0.01f) return
         val radius = 16 * d
         val save = c.saveLayerAlpha(r.left - 4 * d, r.top - 4 * d, r.right + 4 * d, r.bottom + 4 * d, (255 * alpha).toInt())
@@ -593,11 +886,9 @@ class TabRide(ctx: Context) : View(ctx) {
     /** The middle card moved by the finger: up to close it, down (growing a little) to open it. */
     private fun lifted(r: RectF) {
         val l = lift.value
-        if (l > 0f) {
-            val g = 1f + l / height * 0.35f
-            val cx = r.centerX(); val cy = r.centerY()
-            r.set(cx - r.width() / 2 * g, cy - r.height() / 2 * g, cx + r.width() / 2 * g, cy + r.height() / 2 * g)
-        }
+        val g = if (l > 0f) 1f + l / height * 0.35f else 1f - 0.22f * (-l / gone).coerceIn(0f, 1f)
+        val cx = r.centerX(); val cy = r.centerY()
+        r.set(cx - r.width() / 2 * g, cy - r.height() / 2 * g, cx + r.width() / 2 * g, cy + r.height() / 2 * g)
         r.offset(0f, l)
     }
 
@@ -605,7 +896,7 @@ class TabRide(ctx: Context) : View(ctx) {
     fun restRect(out: RectF) { place(0f); out.set(r) }
 
     /** Where the middle card is drawn now, moved by the finger too. */
-    private fun nowRect(out: RectF) { place(center - pos.value); if (lift.value != 0f) lifted(r); out.set(r) }
+    private fun nowRect(out: RectF) { place(off(center, pos.value)); if (lift.value != 0f) lifted(r); out.set(r) }
 
     /** Last week's tabs, folded: three cards fanned, the count on top. */
     private fun pile(c: Canvas, radius: Float) {
@@ -646,6 +937,7 @@ class TabRide(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; mode = 0
+                if (closing != null) return false
                 runner?.cancel()
                 startPos = pos.value
                 pos.snap(pos.value)
@@ -673,9 +965,13 @@ class TabRide(ctx: Context) : View(ctx) {
                     lift.snap(min(0f, dy))
                     invalidate()
                 } else if (mode == 3) {
-                    // Down, it gives less and less: a pull, not a drag.
-                    lift.snap(max(0f, dy) * 0.6f)
-                    invalidate()
+                    // Down, the card grows toward its page under the finger (the tabs page draws it from here).
+                    if (!pulling) {
+                        val t = items.getOrNull(center)
+                        nowRect(opened)
+                        pulling = t != null && onPullStart(t, opened)
+                    }
+                    if (pulling) onPull((max(0f, dy - slop) / pullReach).coerceIn(0f, 1f))
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -695,29 +991,24 @@ class TabRide(ctx: Context) : View(ctx) {
                     }
                     2 -> {
                         val t = items.getOrNull(center)
-                        if (up && t != null && (lift.value < -110 * d || vy < -1400 * d / 2.6f)) {
-                            lift.snap(lift.value, vy)
-                            lift.to(-height.toFloat() * 1.2f)
+                        if (up && t != null && (lift.value < -90 * d || vy < -540 * d)) {
+                            // On up and away at the finger's speed, then closed once it's out of sight.
+                            lift.snap(lift.value, min(vy, -900 * d))
+                            lift.to(-gone)
+                            closing = t
                             postInvalidateOnAnimation()
-                            postDelayed({ onClose(t) }, 160)
                         } else {
                             lift.snap(lift.value, vy)
                             lift.to(0f)
                             postInvalidateOnAnimation()
                         }
                     }
-                    3 -> {
-                        val t = items.getOrNull(center)
-                        if (up && t != null && (lift.value > 50 * d || vy > 900 * d)) {
-                            Buzz.buzz(this, Buzz.Kind.TICK)
-                            nowRect(opened)
-                            onOpen(t, opened)
-                            lift.snap(0f)
-                        } else {
-                            lift.snap(lift.value, vy * 0.6f)
-                            lift.to(0f)
-                            postInvalidateOnAnimation()
-                        }
+                    3 -> if (pulling) {
+                        pulling = false
+                        val k = (max(0f, e.y - downY - slop) / pullReach)
+                        // Past a quarter, or let go moving down, it goes on into its page; pushed back up, it doesn't.
+                        val go = up && vy > -300 * d && (k > 0.25f || vy > 700 * d)
+                        onPullEnd(go, vy / pullReach)
                     }
                     else -> if (up) tap(e.x, e.y)
                 }
@@ -727,16 +1018,19 @@ class TabRide(ctx: Context) : View(ctx) {
         return true
     }
 
+    /** How far down a pull goes for the card to fill the page. */
+    private val pullReach get() = 260 * d
+
     private fun onMiddle(x: Float, y: Float): Boolean {
-        place(center - pos.value)
+        place(off(center, pos.value))
         return r.contains(x, y)
     }
 
     private fun tap(x: Float, y: Float) {
         // The front-most card under the finger: the middle one first.
         val p = pos.value
-        for (i in items.indices.sortedBy { abs(it - p) }) {
-            place(i - p)
+        for (i in items.indices.sortedBy { abs(off(it, p)) }) {
+            place(off(i, p))
             if (!r.contains(x, y)) continue
             Buzz.buzz(this, Buzz.Kind.TICK)
             if (i == center) {

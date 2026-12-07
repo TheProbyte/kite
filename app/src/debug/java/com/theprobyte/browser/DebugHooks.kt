@@ -56,6 +56,7 @@ object DebugHooks {
                 Sites.keep(a, "kettleandcrumb.example", site)
                 val b = browser(a); b.postDelayed({ b.demoSite() }, 2500)
             }
+            "tabs_pulling" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs { it.demoPull(0.45f) } }, 2500) }
             "tabs_rising" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.5f) }, 2500) }
             "peek" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoPeek() }, 2500) }
             "hide_pick" -> { tabs(2); val b = browser(a); b.postDelayed({ b.demoPick() }, 2500) }
@@ -71,7 +72,7 @@ object DebugHooks {
                 Tabs.all[1].seenAt = System.currentTimeMillis() - 20 * 60_000L
                 browser(a)
             }
-            "tabs_pile", "tidy" -> {
+            "tabs_pile", "tidy", "tabs_grid", "tabs_zooming" -> {
                 tabs(1)
                 val old = System.currentTimeMillis() - 9 * 86_400_000L
                 val extra = listOf(
@@ -84,7 +85,14 @@ object DebugHooks {
                 Tabs.all.addAll(0, extra)
                 Tabs.current += extra.size
                 val b = browser(a)
-                b.postDelayed({ if (shot == "tidy") a.push(TidyScreen(a, b), slide = false) else b.demoTabs() }, 2500)
+                b.postDelayed({
+                    when (shot) {
+                        "tidy" -> a.push(TidyScreen(a, b), slide = false)
+                        "tabs_grid" -> b.demoTabs { it.demoGrid(1f) }
+                        "tabs_zooming" -> b.demoTabs { it.demoGrid(0.5f) }
+                        else -> b.demoTabs()
+                    }
+                }, 2500)
             }
             "tabs_private" -> {
                 tabs(1)

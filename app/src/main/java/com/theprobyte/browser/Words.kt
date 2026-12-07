@@ -41,6 +41,7 @@ object Help {
         "Flick the dock down" to "It melts into the thin line at the bottom; it also melts by itself after a few seconds (Settings › Pages)",
         "Tap the line" to "The thin line at the bottom brings the dock back up; it stays down otherwise, scrolling included",
         "Slide the tabs" to "On the tabs page, sideways through them; flick the big one up to close it, pull it down (or tap it) to open it",
+        "Pinch the tabs" to "On the tabs page, pinch in to see every tab at once (or more › See them all at once); spread back out, or Back, for the carousel. Swipe a card sideways to close it",
         "Swipe a tab to tidy" to "In Tidy tabs, right keeps it, left closes it; Undo brings it back",
         "Hold a favorite" to "Open it in a new tab, copy its link, or take it out",
         "Hold a page in history" to "Open it in a new tab, copy or share its link",

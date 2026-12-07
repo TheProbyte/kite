@@ -263,9 +263,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.scaleX = 1f - 0.45f * k
         dock.scaleY = 1f - 0.55f * k
         dock.translationY = k * 10 * d
-        dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f) * (1f - liftK * 4f).coerceIn(0f, 1f)
+        // Handed to the tabs page, the dock is drawn by it (shrinking into the middle card), so here it's gone at once.
+        val here = if (handed) 0f else (1f - liftK * 4f).coerceIn(0f, 1f)
+        dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f) * here
         line.lit = 0.25f + 0.75f * k.coerceIn(0f, 1f)
-        line.alpha = (1f - liftK * 4f).coerceIn(0f, 1f)
+        line.alpha = here
     }
 
     private fun scrolledBy(y: Int, dy: Int) {
@@ -425,8 +427,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             vt?.addMovement(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
-                    k = ((y0 - e.rawY - slop) / reach).coerceIn(0f, 1.08f)
-                    screen?.reveal(k) ?: lift(k)
+                    // Never past all the way in: what's already there is what stays there when let go.
+                    k = ((y0 - e.rawY - slop) / reach).coerceIn(0f, 1f)
+                    // Until the tabs page is on (a frame or so), the dock stays as it is; then the page carries it up.
+                    screen?.reveal(k)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val vy = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
@@ -482,6 +486,31 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         applyMelt(meltK)
     }
 
+    /** The dock is the tabs page's to draw (its [TabsScreen.Morph] carries it up into the middle card). */
+    var handed = false
+        set(v) { if (field != v) { field = v; applyMelt(meltK) } }
+
+    /** What's on the dock (its buttons and grip, not its glass), kept as a drawing for the tabs page to carry up. */
+    private var dockNode: android.graphics.RenderNode? = null
+
+    /** Records the dock's buttons as they are now, at their own size; null while it's melted into the line. */
+    fun dockPicture(): android.graphics.RenderNode? {
+        if (!dockUp || dock.width == 0 || dock.height == 0) return null
+        val n = dockNode ?: android.graphics.RenderNode("dock").also { dockNode = it }
+        n.setPosition(0, 0, dock.width, dock.height)
+        val c = n.beginRecording()
+        for (i in 0 until dock.childCount) {
+            val v = dock.getChildAt(i)
+            if (v.visibility != View.VISIBLE) continue
+            c.save()
+            c.translate(v.left.toFloat(), v.top.toFloat())
+            v.draw(c)
+            c.restore()
+        }
+        n.endRecording()
+        return n
+    }
+
     /** Where the dock's glass is (the line's, while melted), for the tabs to grow out of and go back into. */
     fun dockRect(out: RectF) {
         if (dockShown && dock.visibility == View.VISIBLE) out.set(dock.left.toFloat(), dock.top.toFloat(), dock.right.toFloat(), dock.bottom.toFloat())
@@ -507,6 +536,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             // Only the page on screen draws ahead of where you are (smoother quick scrolling); the rest keep no extra.
             old?.let { it.settings.offscreenPreRaster = false; it.onPause(); stage.removeView(it) }
             if (web != null) {
+                web.settings.offscreenPreRaster = true
                 (web.parent as? android.view.ViewGroup)?.removeView(web)
                 stage.addView(web, 0, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
                 web.onResume()
@@ -536,7 +566,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     private fun makeWeb(t: Tab, loadNow: Boolean = true): WebView {
-                web.settings.offscreenPreRaster = true
         val w = Web.make(context, t, this)
         w.pullable = prefs.pullReload
         w.onPull = { px -> if (w === shownWeb) pulling(px) }
@@ -1009,6 +1038,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun demoMenu() = menu()
     fun demoLinkMenu() = linkMenu()
     fun demoTabs() = openTabs()
+    /** The tabs page, then [then] on it (screenshots of the grid, a card being pulled). */
+    fun demoTabs(then: (TabsScreen) -> Unit) {
+        thumbNow {
+            val s = TabsScreen(host, this)
+            host.push(s)
+            s.settle(1f)
+            then(s)
+        }
+    }
     /** The tabs caught half way up, as a swipe from the dock would hold them. */
     fun demoRising(k: Float) {
         thumbNow {
