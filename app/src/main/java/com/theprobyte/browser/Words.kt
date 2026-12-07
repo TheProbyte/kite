@@ -1,0 +1,43 @@
+package com.theprobyte.browser
+
+import android.content.Context
+import java.text.Normalizer
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
+
+/** Words for times and counts, the way Kite says them. The pure parts are tested on the computer. */
+object Words {
+    /** Lower case, no accents, single spaces: for matching what's typed. */
+    fun fold(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+        .lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /** A count with thousands marked: "1,204". */
+    fun count(n: Long): String = String.format(Locale.US, "%,d", n)
+
+    /** A time of day: "6:30 AM", or "18:05" in 24-hour. */
+    fun hm(hour: Int, minute: Int, h24: Boolean): String {
+        if (h24) return "$hour:${minute.toString().padStart(2, '0')}"
+        val h = if (hour % 12 == 0) 12 else hour % 12
+        return "$h:${minute.toString().padStart(2, '0')}" + if (hour < 12) " AM" else " PM"
+    }
+
+    fun clock(ctx: Context, ms: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val t = Instant.ofEpochMilli(ms).atZone(zone)
+        return hm(t.hour, t.minute, android.text.format.DateFormat.is24HourFormat(ctx))
+    }
+}
+
+/** Settings › Help › Gestures: what's done by holding, swiping or dragging, which nothing on the screen shows. Add new ones here. */
+object Help {
+    val GESTURES = listOf(
+        "Slide the address" to "Left or right along the address in the dock: the next tab or the one before",
+        "Hold the address" to "Copy or share the page's link, change it, or go to what's copied",
+        "Hold a link or a picture" to "Open it in a new tab or behind this one, copy or share it, save a picture",
+        "Read down a page" to "The dock slips away; scroll up a little and it's back (Settings › Pages)",
+        "Hold a favorite" to "Open it in a new tab, copy its link, or take it out",
+        "Hold a page in history" to "Open it in a new tab, copy or share its link",
+        "Pull a page down" to "Settings and lists stay lower, the top in reach. Push up, or Back, to put it back",
+        "Back" to "Goes back on the page; a tab a link opened closes and you're back where you were",
+    )
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One colour for themed icons: the kite and its tail. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M58,28 L74,46 L58,68 L44,44 Z M45,70 L41,67 L43,73 Z M37,78 L33,76 L35,81 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M52,66 C48,72 44,70 41,75 C38,80 34,78 31,82" />
+</vector>
