@@ -341,7 +341,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun show(t: Tab?, animate: Boolean = true, from: Int = 0) {
         t ?: return
         val now = System.currentTimeMillis()
-        Tabs.all.firstOrNull { it.web === shownWeb && it !== t }?.seenAt = now
+        shownWeb?.let { w -> Tabs.all.firstOrNull { it.web === w && it !== t }?.seenAt = now }
         t.seenAt = now
         val old = shownWeb
         val web = if (t.blank) null else (t.web ?: makeWeb(t))
