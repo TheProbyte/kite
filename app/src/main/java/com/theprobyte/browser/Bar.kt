@@ -197,7 +197,7 @@ class LoadGlow(private val d: Float) {
         intArrayOf(Retro.withAlpha(Retro.MUSTARD, 0.55f), Retro.withAlpha(Retro.MUSTARD, 0.18f), Retro.withAlpha(Retro.MUSTARD, 0f)),
         floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
     private val m = Matrix()
-    private val clip = Path()
+    private val part = RectF()
 
     init {
         wash.shader = washShader
@@ -208,18 +208,17 @@ class LoadGlow(private val d: Float) {
     /** Over [r] (rounded by [radius]): loaded [k] of the way (0 to 1), shown at [alpha], at [nowMs]. */
     fun draw(c: Canvas, r: RectF, radius: Float, k: Float, alpha: Float, nowMs: Long) {
         val a = alpha.coerceIn(0f, 1f)
-        if (!Probe.glow || a <= 0f || r.width() <= 0f) return
-        clip.rewind()
-        clip.addRoundRect(r, radius, radius, Path.Direction.CW)
-        c.save()
-        c.clipPath(clip)
+        if (!Probe.glow || a <= 0f || r.width() <= 0f || r.height() <= 0f) return
+        // Each light is the glass's own rounded shape filled with its gradient: nothing is cut to a path (a rounded
+        // cut, redrawn while it loads, stopped the emulator the screenshots are taken on).
         val fx = r.left + r.width() * k.coerceIn(0f, 1f)
         if (fx > r.left + 1f) {
             m.setScale(fx - r.left, 1f)
             m.postTranslate(r.left, 0f)
             washShader.setLocalMatrix(m)
             wash.alpha = (255 * a).toInt()
-            c.drawRect(r.left, r.top, fx, r.bottom, wash)
+            part.set(r.left, r.top, maxOf(fx, r.left + 2 * radius), r.bottom)
+            c.drawRoundRect(part, radius, radius, wash)
         }
         // The sheen: across in 1.1 s, eased, then a rest of 0.5 s.
         val p = ((nowMs % 1600L) / 1100f).coerceAtMost(1f)
@@ -230,16 +229,15 @@ class LoadGlow(private val d: Float) {
         m.postTranslate(r.left - bw * 1.2f + (r.width() + bw * 1.6f) * e, r.top)
         sheenShader.setLocalMatrix(m)
         sheen.alpha = (255 * a).toInt()
-        c.drawRect(r, sheen)
-        // The front, breathing.
+        c.drawRoundRect(r, radius, radius, sheen)
+        // The front, breathing (its light fades out within the glass, so the glass's shape is enough).
         val breath = 0.8f + 0.2f * kotlin.math.sin(nowMs / 1000f * 2f * Math.PI.toFloat() / 1.3f)
         val fr = r.height() * 0.95f
         m.setScale(fr, fr)
         m.postTranslate(fx, r.centerY())
         frontShader.setLocalMatrix(m)
         front.alpha = (255 * a * breath).toInt()
-        c.drawCircle(fx, r.centerY(), fr, front)
-        c.restore()
+        c.drawRoundRect(r, radius, radius, front)
     }
 }
 
