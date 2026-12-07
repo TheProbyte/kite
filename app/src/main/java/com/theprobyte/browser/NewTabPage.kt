@@ -11,7 +11,7 @@ import java.time.LocalTime
 
 /**
  * A tab with no page: the hour's sky ([Sky]), a greeting to read at the top, then (nearest the thumb) your
- * favorites four across and a big search pill. Tap a favorite to open it here; hold it to open it in a new
+ * favorites four across, just over the dock (its address is the search). Tap a favorite to open it here; hold it to open it in a new
  * tab or take it out.
  */
 @SuppressLint("ViewConstructor")
@@ -29,7 +29,6 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
     private val carryTitle = Ui.text(ctx, "", 15f, Fonts.bodyMedium, Retro.INK).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val carrySub = Ui.text(ctx, "", 12.5f, Fonts.body, Retro.DIM).apply { fontFeatureSettings = "tnum"; isSingleLine = true }
     private var carryTab: Tab? = null
-    private val search = Ui.hbox(ctx)
     private var shownFor = ""
 
     init {
@@ -60,18 +59,8 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
         col.addView(carry, Ui.lp(bottom = (18 * d).toInt()))
         col.addView(grid, Ui.lp())
 
-        // The big search pill: tapping it opens the address screen with the keyboard up.
-        search.background = Glass(26 * d, d, null, Glass.Depth.WELL)
-        search.gravity = Gravity.CENTER_VERTICAL
-        search.setPadding((18 * d).toInt(), 0, (18 * d).toInt(), 0)
-        search.minimumHeight = (56 * d).toInt()
-        search.addView(GlyphView(ctx, Glyphs.G.SEARCH, Retro.DIM), LinearLayout.LayoutParams((20 * d).toInt(), (20 * d).toInt()).apply { rightMargin = (12 * d).toInt() })
-        val words = Ui.text(ctx, "", 16f, Fonts.body, Retro.DIM)
-        search.addView(words, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        search.tag = words
-        Ui.pressable(search, 0.97f)
-        search.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); browser.openAddress() }
-        col.addView(search, Ui.lp(top = (18 * d).toInt(), bottom = (14 * d).toInt()))
+        // No search of its own: the dock's address is right under it (one search, not two).
+        col.addView(View(ctx), Ui.lp(h = (14 * d).toInt()))
         scroll.addView(col, LayoutParams(Ui.MATCH, Ui.WRAP))
         addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
@@ -92,7 +81,6 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
         val prefs = KiteApp.prefs(context)
         val n = prefs.blockedAll
         sub.text = if (Tabs.now?.isPrivate == true) "Private: kept out of history, and its sites forgotten once it closes" else if (n > 0) "${"%,d".format(n)} tracker${if (n == 1L) "" else "s"} kept away so far" else "Trackers are kept away as you go"
-        (search.tag as? android.widget.TextView)?.text = "Search ${Engines.at(prefs.engine).name} or type an address"
         sayCarry()
         val favs = Store.favorites ?: emptyList()
         val key = favs.joinToString("|") { it.url + it.title + (it.icon != null) }
