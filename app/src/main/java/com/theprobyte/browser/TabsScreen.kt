@@ -369,6 +369,25 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         grid.title = title.text.toString()
     }
 
+    /**
+     * A spread on the grid zooms back in on the card between the fingers: it becomes the carousel's middle card,
+     * and it's that one the grid closes in on.
+     */
+    private fun focus(e: MotionEvent) {
+        val fx = (e.getX(0) + e.getX(1)) / 2f
+        val fy = (e.getY(0) + e.getY(1)) / 2f
+        grid.getLocationInWindow(at); getLocationInWindow(me)
+        val i = grid.indexAt(fx - (at[0] - me[0]), fy - (at[1] - me[1]))
+        if (i < 0 || i == ride.center) return
+        ride.jump(i)
+        val r = RectF()
+        ride.restRect(r)
+        ride.getLocationInWindow(at); grid.getLocationInWindow(me)
+        r.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat())
+        grid.refocus(i, r)
+        if (ride.hidden != null) ride.hidden = ride.items.getOrNull(i)
+    }
+
     /** [g] of the way from the carousel to the grid: the carousel fades, the grid's cards come in round the middle one. */
     private fun gridAt(g0: Float) {
         val g = g0.coerceIn(0f, 1f)
@@ -403,6 +422,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             // What the first finger had started (a slide, a pull) is called off.
             val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(c); c.recycle()
             if (gridK == 0f) gridBegin()
+            else if (gridK > 0.5f) focus(e)
             span0 = span(e).coerceAtLeast(1f)
             pinchFrom = gridK
             pinchLast = gridK; pinchT = e.eventTime; pinchV = 0f
@@ -830,6 +850,16 @@ class TabRide(ctx: Context) : View(ctx) {
 
     /** Already in place: no rising in of its own. */
     fun landed() { rise.snap(1f) }
+
+    /** [i] in the middle at once (a spread on one card of the grid zooms back in on it). */
+    fun jump(i: Int) {
+        if (i !in items.indices) return
+        gapAt = Int.MAX_VALUE
+        gap.snap(0f)
+        pos.snap(i.toFloat())
+        if (center != i) { center = i; onCenter() }
+        go()
+    }
 
     private fun go() {
         runner?.cancel()

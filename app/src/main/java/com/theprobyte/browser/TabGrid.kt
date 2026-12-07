@@ -106,6 +106,17 @@ class TabGrid(ctx: Context) : View(ctx) {
     /** The carousel's middle card is at [r] (this view's own coordinates): the zoom out starts from it. */
     fun anchor(r: RectF) { anchorR.set(r) }
 
+    /** The card at ([x], [y]), or -1. */
+    fun indexAt(x: Float, y: Float): Int = if (g < 0.5f) -1 else hit(x, y)
+
+    /** Zooming in on [i] instead (it's the carousel's middle card now, at [r]). */
+    fun refocus(i: Int, r: RectF) {
+        if (i !in items.indices) return
+        center = i
+        anchorR.set(r)
+        invalidate()
+    }
+
     fun set(list: List<Tab?>, at: Int, pile: Int, first: Boolean) {
         if (width == 0) dirty = true else if (!dirty && !first && Motion.on) {
             // Where each card is now, so after a close the rest glide to their new places.
