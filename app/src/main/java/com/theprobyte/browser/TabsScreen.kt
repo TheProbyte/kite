@@ -121,7 +121,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             if (!privateSide) rows.add(MenuPop.Row("New private tab", Glyphs.G.EYE, color = Retro.TEAL) { host.pop(); browser.newTab(isPrivate = true) })
             if (Tabs.all.any { Tabs.old(it) }) rows.add(MenuPop.Row("Tidy last week's tabs", Glyphs.G.LAYERS) { tidy() })
             if (gridK < 0.5f) rows.add(MenuPop.Row("See them all at once", Glyphs.G.TABS) { toGrid(1f) })
-            rows.add(MenuPop.Row("Close every tab", Glyphs.G.CLOSE, color = Retro.BRICK, gap = rows.isNotEmpty()) { host.pop(); browser.closeAll() })
+            // The browser's own places, as from its menu (Settings comes back here).
+            rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR, gap = rows.isNotEmpty()) { host.push(ListsScreen(host, browser, ListsScreen.Kind.FAVORITES)) })
+            rows.add(MenuPop.Row("History", Glyphs.G.HISTORY) { host.push(ListsScreen(host, browser, ListsScreen.Kind.HISTORY)) })
+            rows.add(MenuPop.Row("Downloads", Glyphs.G.DOWNLOAD) { browser.downloads() })
+            rows.add(MenuPop.Row("Settings", Glyphs.G.GEAR) { host.push(SettingsScreen(host)) })
+            rows.add(MenuPop.Row("Close every tab", Glyphs.G.CLOSE, color = Retro.BRICK, gap = true) { host.pop(); browser.closeAll() })
             MenuPop(context, v, rows, { host.note(it) }).open(this)
         }
         bar.addView(more, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
