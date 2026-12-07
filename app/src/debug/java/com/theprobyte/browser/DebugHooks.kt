@@ -20,6 +20,7 @@ object DebugHooks {
         BrowserScreen.meltAfterMs = 600_000L
         if (shot == "first") { Tabs.useDemo(listOf(Tabs.make()), 0); browser(a); return }
         Store.useDemo()
+        Sites.demo = true
         KiteApp.prefs(a).blockedAll = 1284L
         go(a, shot)
     }
@@ -47,6 +48,28 @@ object DebugHooks {
             "page" -> { tabs(0); browser(a) }
             "page_dark" -> { tabs(2); browser(a) }
             "page_reading" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500) }
+            "reader" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoReader() }, 3000) }
+            "this_site" -> {
+                tabs(0)
+                val site = Site(zoom = 15, allowed = sortedSetOf("location"))
+                site.hidden.add("div.newsletter")
+                Sites.keep(a, "kettleandcrumb.example", site)
+                val b = browser(a); b.postDelayed({ b.demoSite() }, 2500)
+            }
+            "peek" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoPeek() }, 2500) }
+            "hide_pick" -> { tabs(2); val b = browser(a); b.postDelayed({ b.demoPick() }, 2500) }
+            "pull" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoPull() }, 2500) }
+            "private_tab" -> {
+                tabs(3)
+                Tabs.all[3].isPrivate = true
+                browser(a)
+            }
+            "carry_on" -> {
+                tabs(3)
+                Tabs.all[1].read = 0.42f
+                Tabs.all[1].seenAt = System.currentTimeMillis() - 20 * 60_000L
+                browser(a)
+            }
             "menu" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMenu() }, 2500) }
             "link_menu" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoLinkMenu() }, 2500) }
             "address" -> { tabs(0); val b = browser(a); b.postDelayed({ b.openAddress() }, 1500) }

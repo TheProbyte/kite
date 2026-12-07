@@ -77,7 +77,7 @@ if [ -n "${SHOTS:-}" ]; then
   crashes
   exit 0
 fi
-for s in first newtab page page_reading page_dark menu link_menu address address_typed tabs favorites history settings settings_find settings_search settings_privacy settings_pages settings_look settings_feel settings_updates settings_help; do
+for s in first newtab page page_reading page_dark menu link_menu reader this_site peek hide_pick pull private_tab carry_on address address_typed tabs favorites history settings settings_find settings_search settings_privacy settings_pages settings_look settings_feel settings_updates settings_help; do
   shot "$s"
 done
 low_shot settings
