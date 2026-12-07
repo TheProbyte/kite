@@ -134,7 +134,12 @@ jobs:
 
       - name: Keep the emulator's own log with the screenshots
         if: always()
-        run: mkdir -p screens && tail -200 emulator.log > screens/emulator.txt || true
+        run: |
+          mkdir -p screens && tail -200 emulator.log > screens/emulator.txt || true
+          # If the emulator went away: why (the kernel's word on it, memory, its own crash reports).
+          { echo "== qemu"; pgrep -af qemu-system || echo "not running"; echo "== memory"; free -m
+            echo "== kernel"; sudo dmesg 2>/dev/null | tail -40
+            echo "== crash reports"; ls -laR /tmp/android-runner 2>/dev/null | tail -40; } > screens/host.txt 2>&1 || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
