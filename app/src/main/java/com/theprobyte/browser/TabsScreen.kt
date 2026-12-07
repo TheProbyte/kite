@@ -113,9 +113,10 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     /** As far in as [k]: the page behind blurring and dimming, everything else rising from the dock. */
     fun reveal(k: Float) {
         openK = k
-        behind.alpha = k.coerceIn(0f, 1f)
-        page.alpha = ((k - 0.1f) / 0.8f).coerceIn(0f, 1f)
-        page.translationY = (1f - k) * 150 * d
+        // The page behind goes soft and dim first, so the tabs never come in over its words.
+        behind.alpha = (k * 1.7f).coerceIn(0f, 1f)
+        page.alpha = ((k - 0.3f) / 0.6f).coerceIn(0f, 1f)
+        page.translationY = (1f - k) * 200 * d
         ride.spread = (0.45f + 0.55f * k).coerceIn(0f, 1.06f)
     }
 

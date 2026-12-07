@@ -467,8 +467,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private fun lift(k: Float) {
         applyMelt(meltK)
         dock.translationY -= k * 56 * d
-        dock.alpha *= (1f - k * 1.3f).coerceIn(0f, 1f)
-        line.alpha = (1f - k * 1.5f).coerceIn(0f, 1f)
+        dock.alpha *= (1f - k * 2.4f).coerceIn(0f, 1f)
+        line.alpha = (1f - k * 2.4f).coerceIn(0f, 1f)
     }
 
     // ---- Tabs ----
