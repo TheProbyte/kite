@@ -41,7 +41,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val page = Page(context, bottomAlign = true)
     private val title = Ui.title(context, "", 30f)
     private val sub = Ui.text(context, "", 14f, Fonts.body, Retro.DIM)
-    private val playing = Ui.hbox(context)
+    /** A tab making sound; swiped sideways, it's put away until the tabs are opened again. */
+    private val playing = SwipeAway(context) { soundPut = true }
+    private var soundPut = false
     // One line, always: a long name is cut short rather than pushing everything above it up as you slide.
     private val name = Ui.text(context, "", 21f, Fonts.display, Retro.INK).apply { gravity = Gravity.CENTER; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END }
     private val where = Ui.text(context, "", 13f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER; fontFeatureSettings = "tnum"; isSingleLine = true }
@@ -49,6 +51,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val foot = FrameLayout(context)
     private var privateSide = Tabs.now?.isPrivate == true
     private val sides = FrameLayout(context)
+    /** The dock's address: the tab you're on; tap to type an address or a search. */
+    private val address = AddressPill(context, onOpen = { typeAddress() }, onReload = { typeAddress() },
+        onSwipe = { dir -> ride.nudge(dir) }, onHold = { typeAddress() }).apply { endButton = false }
     /** Every tab at once, two across (a pinch in on the carousel, or more's See them all at once). */
     private val grid = TabGrid(context)
     /** How far the carousel has zoomed out into the grid: 0, the carousel; 1, the grid. */
@@ -82,22 +87,33 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         page.content.addView(name, Ui.lp(top = (18 * d).toInt()))
         page.content.addView(where, Ui.lp(top = (2 * d).toInt()))
         // The carousel runs edge to edge, out past the page's own margins.
-        page.content.addView(ride, LinearLayout.LayoutParams(Ui.MATCH, (300 * d).toInt()).apply {
+        ride.size(KiteApp.prefs(context).tabSize)
+        page.content.addView(ride, LinearLayout.LayoutParams(Ui.MATCH, ride.tall).apply {
             leftMargin = (-14 * d).toInt(); rightMargin = (-14 * d).toInt(); topMargin = (8 * d).toInt()
         })
         // A tab making sound: under the tabs, nearest the thumb.
         playing.visibility = View.GONE
         page.content.addView(playing, Ui.lp(top = (8 * d).toInt()))
+        // Tabs or Private, when there are private ones; then how to close one (or, private, the hold for them all).
+        page.content.addView(sides, Ui.lp(h = (48 * d).toInt(), top = (6 * d).toInt()))
         page.content.addView(foot, Ui.lp(h = (52 * d).toInt(), top = (4 * d).toInt()))
 
         val bar = Ui.hbox(context)
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.addView(RoundButton(context, Glyphs.G.BACK) { if (gridK > 0f) toGrid(0f) else host.pop() }.apply { size = 48 })
-        bar.addView(sides, LinearLayout.LayoutParams(0, (48 * d).toInt(), 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
-        bar.addView(RoundButton(context, Glyphs.G.PLUS, filled = true) {
+        bar.addView(address, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
+        val plus = RoundButton(context, Glyphs.G.PLUS, filled = true) {
             host.pop()
             browser.newTab(isPrivate = privateSide)
-        }.apply { size = 48; contentDescription = "New tab" })
+        }.apply { size = 48; contentDescription = "New tab. Hold for a private one" }
+        // Held: a new tab or a private one.
+        Hold.attach(plus) { _, _ ->
+            val rows = listOf(
+                MenuPop.Row("New tab", Glyphs.G.PLUS) { host.pop(); browser.newTab() },
+                MenuPop.Row("New private tab", Glyphs.G.EYE, color = Retro.TEAL) { host.pop(); browser.newTab(isPrivate = true) })
+            MenuPop(context, plus, rows, { host.note(it) }).also { it.open(this) }
+        }
+        bar.addView(plus)
         val more = RoundButton(context, Glyphs.G.MORE) {}.apply { size = 48 }
         more.setOnClickListener { v ->
             Buzz.buzz(v, Buzz.Kind.TICK)
@@ -414,7 +430,38 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         return kotlin.math.sqrt(dx * dx + dy * dy)
     }
 
+    // A tap on the soft page behind (above the tabs) goes back to it.
+    private var offX = 0f
+    private var offY = 0f
+    private var offT = 0L
+    private var offOn = false
+    private val tapSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** Whether ([x], [y]) is on the page behind: above the middle card's name, with nothing of the tabs there. */
+    private fun onBehind(x: Float, y: Float): Boolean {
+        if (gridK > 0f || openK < 1f || opening != null || morph.on || lowered() != null) return false
+        name.getLocationInWindow(at); getLocationInWindow(me)
+        return y < at[1] - me[1] - 8 * d && x >= 0f
+    }
+
+    private fun tapOff(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { offOn = onBehind(e.x, e.y); offX = e.x; offY = e.y; offT = e.eventTime }
+            MotionEvent.ACTION_MOVE -> if (offOn && (abs(e.x - offX) > tapSlop || abs(e.y - offY) > tapSlop)) offOn = false
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> offOn = false
+            MotionEvent.ACTION_UP -> {
+                if (offOn && e.eventTime - offT < ViewConfiguration.getLongPressTimeout()) {
+                    offOn = false
+                    Buzz.buzz(this, Buzz.Kind.TICK)
+                    host.pop()
+                }
+                offOn = false
+            }
+        }
+    }
+
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        tapOff(e)
         if (!pinching && e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2 &&
             openK >= 1f && opening == null && morph.on.not() && ride.items.isNotEmpty() && page.alpha > 0.9f) {
             pinching = true
@@ -482,12 +529,10 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
     private fun saySides() {
         sides.removeAllViews()
+        address.set(Tabs.now)
         val priv = Tabs.all.count { it.isPrivate }
-        if (priv == 0 && !privateSide) {
-            sides.addView(Ui.text(context, "Flick one up to close it", 13f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER },
-                FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-            return
-        }
+        sides.visibility = if (priv == 0 && !privateSide) View.GONE else View.VISIBLE
+        if (priv == 0 && !privateSide) return
         val pub = Tabs.all.count { !it.isPrivate }
         val p = Ui.pills(context, listOf("Tabs $pub", "Private $priv"), if (privateSide) 1 else 0) { i ->
             privateSide = i == 1
@@ -502,7 +547,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         if (privateSide && Tabs.all.any { it.isPrivate }) {
             foot.addView(HoldPill(context, "Hold to close them and forget their sites", Retro.TEAL, 900L, { host.note(it) }) { closePrivate() },
                 FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        } else if (Tabs.all.count { it.isPrivate } > 0) {
+        } else {
             foot.addView(Ui.text(context, "Flick one up to close it", 13f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER },
                 FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         }
@@ -544,6 +589,13 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         host.push(TidyScreen(host, browser))
     }
 
+    /** The dock's address tapped: back to the page, and straight into typing an address or a search. */
+    private fun typeAddress() {
+        if (opening != null) return
+        host.pop()
+        browser.openAddress()
+    }
+
     // ---- A tab making sound ----
 
     /** Each open tab's page is asked whether it's playing: the first that is gets the row over the carousel. */
@@ -553,7 +605,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             if (t.blank) continue
             w.evaluateJavascript(SOUND) { v ->
                 val state = v?.trim('"').orEmpty()
-                if (state.isNotEmpty() && playing.visibility != View.VISIBLE && t in Tabs.all) showPlaying(t, state)
+                if (state.isNotEmpty() && !soundPut && playing.visibility != View.VISIBLE && t in Tabs.all) showPlaying(t, state)
             }
         }
     }
@@ -754,6 +806,93 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 }
 
 /**
+ * A row that can be swiped sideways off the screen (the tab making sound): it follows the finger, fading, and let
+ * go far enough (or flicked) it carries on out and is gone ([onGone]); else it springs back. Taps still reach it
+ * and its buttons.
+ */
+class SwipeAway(ctx: Context, private val onGone: () -> Unit) : LinearLayout(ctx) {
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+    private val d = resources.displayMetrics.density
+    private var x0 = 0f
+    private var y0 = 0f
+    private var dragging = false
+    private var vt: VelocityTracker? = null
+    private var run: Motion.Runner? = null
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private fun sideways(e: MotionEvent): Boolean {
+        val dx = e.rawX - x0
+        return abs(dx) > slop && abs(dx) > abs(e.rawY - y0) * 1.3f
+    }
+
+    private fun begin(e: MotionEvent) {
+        x0 = e.rawX; y0 = e.rawY; dragging = false
+        run?.cancel(); run = null
+        vt?.recycle(); vt = VelocityTracker.obtain().also { it.addMovement(e) }
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> begin(e)
+            MotionEvent.ACTION_MOVE -> {
+                vt?.addMovement(e)
+                if (sideways(e)) { dragging = true; parent?.requestDisallowInterceptTouchEvent(true); return true }
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { begin(e); super.onTouchEvent(e); return true }
+            MotionEvent.ACTION_MOVE -> {
+                vt?.addMovement(e)
+                if (!dragging && sideways(e)) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL; super.onTouchEvent(c); c.recycle()
+                }
+                if (!dragging) return super.onTouchEvent(e)
+                follow(e.rawX - x0)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!dragging) return super.onTouchEvent(e)
+                dragging = false
+                val dx = e.rawX - x0
+                val vx = vt?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
+                vt?.recycle(); vt = null
+                val go = e.actionMasked == MotionEvent.ACTION_UP &&
+                    (abs(dx) > width * 0.35f || abs(vx) > 800 * d && (vx > 0) == (dx > 0) && abs(dx) > 12 * d)
+                settle(if (go) (if (dx > 0) 1f else -1f) * width * 1.1f else 0f, go)
+                return true
+            }
+        }
+        return super.onTouchEvent(e)
+    }
+
+    private fun follow(x: Float) {
+        translationX = x
+        alpha = (1f - abs(x) / (width.coerceAtLeast(1) * 0.9f)).coerceIn(0f, 1f)
+    }
+
+    private fun settle(to: Float, gone: Boolean) {
+        if (gone) Buzz.buzz(this, Buzz.Kind.TICK)
+        val s = if (gone) Motion.leave(translationX) else Motion.settle(translationX)
+        s.to(to)
+        run = Motion.run(this, s, { follow(it) }) {
+            run = null
+            if (gone) { visibility = GONE; translationX = 0f; alpha = 1f; onGone() }
+        }
+    }
+}
+
+/**
  * The carousel of tabs, drawn on one canvas: the middle card big and lit if it's the tab you're on, the ones
  * beside it smaller and quieter, further ones fading out at the edges. [items]: a tab, or null for the pile of
  * last week's tabs.
@@ -810,12 +949,24 @@ class TabRide(ctx: Context) : View(ctx) {
     private val r = RectF()
     private val src = android.graphics.Rect()
 
-    /** Card sizes: the middle one, those beside it, and the spacing between their middles. */
-    private val bigW = 174 * d
-    private val bigH = 272 * d
-    private val sideW = 124 * d
-    private val sideH = 218 * d
-    private val step = 100 * d
+    /** Card sizes: the middle one, those beside it, and the spacing between their middles (Settings › Look › Tab cards). */
+    private var bigW = 174 * d
+    private var bigH = 272 * d
+    private var sideW = 124 * d
+    private var sideH = 218 * d
+    private var step = 100 * d
+    /** How tall it is for its cards. */
+    val tall get() = (bigH + 28 * d).toInt()
+
+    /** 0 small (as it always was), 1 big, 2 biggest: bigger, the cards beside the middle one run off the screen. */
+    fun size(s: Int) {
+        when (s) {
+            1 -> { bigW = 236 * d; bigH = 368 * d; sideW = 168 * d; sideH = 296 * d; step = 160 * d }
+            2 -> { bigW = 290 * d; bigH = 452 * d; sideW = 206 * d; sideH = 362 * d; step = 216 * d }
+            else -> { bigW = 174 * d; bigH = 272 * d; sideW = 124 * d; sideH = 218 * d; step = 100 * d }
+        }
+        invalidate()
+    }
 
     fun set(list: List<Tab?>, at: Int, first: Boolean) {
         val was = items
@@ -850,6 +1001,14 @@ class TabRide(ctx: Context) : View(ctx) {
 
     /** Already in place: no rising in of its own. */
     fun landed() { rise.snap(1f) }
+
+    /** The next card ([dir] 1) or the one before (-1) slides into the middle (the dock's address slid). */
+    fun nudge(dir: Int) {
+        val i = (pos.target.roundToInt() + dir)
+        if (i !in items.indices) { Buzz.buzz(this, Buzz.Kind.REJECT); return }
+        pos.to(i.toFloat())
+        go()
+    }
 
     /** [i] in the middle at once (a spread on one card of the grid zooms back in on it). */
     fun jump(i: Int) {
@@ -1086,7 +1245,7 @@ class TabRide(ctx: Context) : View(ctx) {
     }
 
     /** How far down a pull goes for the card to fill the page. */
-    private val pullReach get() = 260 * d
+    private val pullReach get() = 260 * d * (bigH / (272 * d))
 
     private fun onMiddle(x: Float, y: Float): Boolean {
         place(off(center, pos.value))

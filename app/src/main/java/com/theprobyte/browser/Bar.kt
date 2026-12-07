@@ -45,6 +45,8 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     /** How far a slide to the next tab has gone, and the words easing back after one that didn't go. */
     private var slide = 0f
     private val back = Motion.follow(0f)
+    /** Reload (or stop) at its end; off where the pill only opens typing (the tabs page). */
+    var endButton = true
 
     init {
         background = lens
@@ -93,7 +95,7 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
             r.inset(d / 2f, d / 2f)
             glow.draw(c, r, r.height() / 2f, shown.value.coerceIn(0f, 1f), f, clock.nowMs)
         }
-        val endW = 44 * d
+        val endW = if (endButton) 44 * d else 14 * d
         // The words slide with a finger going to the next tab, fading as they go.
         c.save()
         c.clipRect(14 * d, 0f, width - endW, h)
@@ -108,9 +110,11 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
         c.drawText(shownText, 0, shownText.length, 46 * d, h / 2 + words.textSize * 0.34f, words)
         c.restore()
         // Reload, or stop while it loads.
-        ink.color = Retro.withAlpha(Retro.INK, 0.7f)
-        ink.strokeWidth = 0f
-        Glyphs.draw(c, if (loading) Glyphs.G.CLOSE else Glyphs.G.RELOAD, width - endW / 2 - 4 * d, h / 2, if (loading) 15 * d else 17 * d, ink)
+        if (endButton) {
+            ink.color = Retro.withAlpha(Retro.INK, 0.7f)
+            ink.strokeWidth = 0f
+            Glyphs.draw(c, if (loading) Glyphs.G.CLOSE else Glyphs.G.RELOAD, width - endW / 2 - 4 * d, h / 2, if (loading) 15 * d else 17 * d, ink)
+        }
         // The sheen keeps gliding while it loads (and while the light fades out after).
         if (moving || (f > 0.01f && Motion.on)) postInvalidateOnAnimation() else clock.rest()
     }
@@ -162,7 +166,7 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
                 }
                 Press.up(this, e.x, e.y, true)
                 Buzz.buzz(this, Buzz.Kind.TICK)
-                if (e.x > width - 52 * d) onReload() else onOpen()
+                if (endButton && e.x > width - 52 * d) onReload() else onOpen()
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(hold)

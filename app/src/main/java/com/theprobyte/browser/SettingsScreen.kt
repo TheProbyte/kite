@@ -49,6 +49,7 @@ object SettingsIndex {
         Entry(SettingsPage.PAGES, "sky", "Sky on the new tab page", "sky stars sun moon background new tab animation"),
         Entry(SettingsPage.LOOK, "wall", "Colours", "colour color wallpaper theme palette photo accent bloom"),
         Entry(SettingsPage.LOOK, "font", "Title font", "font typeface serif retro grotesk mono thin titles"),
+        Entry(SettingsPage.LOOK, "tabsize", "Tab cards", "tabs size bigger larger cards carousel big small"),
         Entry(SettingsPage.LOOK, "black", "Pure black", "black dark amoled oled background"),
         Entry(SettingsPage.LOOK, "frost", "Frosted dock", "frosted glass blur dock bottom bar"),
         Entry(SettingsPage.FEEL, "buzz", "Vibration", "haptics vibration buzz"),
@@ -393,6 +394,8 @@ class SettingsPageScreen(host: MainActivity, private val which: SettingsPage, pr
             host.recreateToSettings(SettingsPage.LOOK)
         })))
         list.addView(note("For titles and headings, as in Bloom. What you write stays in Outfit."), Ui.lp())
+        group(keep("tabsize", padded(Ui.pillsRow(context, "Tab cards", listOf("Small", "Big", "Biggest"), prefs.tabSize.coerceIn(0, 2)) { i -> prefs.tabSize = i })))
+        list.addView(note("How big the tabs are when you swipe up for them. Bigger, the ones beside the middle one run off the screen's edges."), Ui.lp())
         group(
             keep("black", Ui.row(context, "Pure black", "The darkest look, kind at night. Kite redraws itself to switch",
                 Toggle(context, prefs.pureBlack) { v -> prefs.pureBlack = v; Retro.pureBlack(v); host.recreateToSettings(SettingsPage.LOOK) })),

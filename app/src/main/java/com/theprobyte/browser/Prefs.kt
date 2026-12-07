@@ -57,6 +57,11 @@ class Prefs(ctx: Context) {
         set(v) = put("cookieBanners", v)
 
     /** The thin line shows how far down the page is read (a dot sliding down beside the site). Off at first. */
+    /** How big the tabs' cards are on the tabs page: 0 as they were, 1 big, 2 biggest (the side ones partly off the screen). */
+    var tabSize: Int
+        get() = int("tabSize", 0)
+        set(v) = put("tabSize", v)
+
     var readMark: Boolean
         get() = bool("readMark", false)
         set(v) = put("readMark", v)
