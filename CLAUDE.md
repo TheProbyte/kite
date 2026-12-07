@@ -1,0 +1,87 @@
+# Kite: house rules
+
+Kite is a personal web browser (Edge's replacement) for one person on one Android phone (Pixel, Android 13+),
+sideloaded. It lives in TheProbyte/browser. It is Bloom's (TheProbyte/kade-launcher), Vault's (TheProbyte/vault),
+Notes' (TheProbyte/notes), Crate's (TheProbyte/files) and Chime's (TheProbyte/clock) sibling: same look, same code
+habits. Read this before changing anything.
+
+## Build
+
+- GitHub Actions is the only compiler that ships. Every push runs `testReleaseUnitTest` and builds; pushes to
+  the default branch are also signed and published as `build-N` (versionCode = run number, versionName `0.1.N`,
+  the file `Kite-0.1.N.apk`).
+- Gradle never sees the signing key. The `build` job makes an unsigned APK with no secrets; the `release` job
+  signs it with `apksigner` (key from repo secrets `KEYSTORE_B64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`),
+  deletes the key, and publishes with `gh`. Never commit a keystore, never add a fallback key, never add
+  signing to Gradle.
+- No third-party actions. GitHub's own actions are pinned to commit SHAs (keep the `# vX` comment).
+- Every dependency is checked against `gradle/verification-metadata.xml`. After changing dependencies,
+  regenerate it: `./gradlew --write-verification-metadata sha256 testReleaseUnitTest assembleRelease assembleDebug`.
+  The wrapper is pinned by `distributionSha256Sum`.
+- Fonts (Fraunces, Outfit, Space Mono, Righteous, Space Grotesk; all OFL) live in `app/src/main/assets/fonts/`.
+- CI boots an emulator and screenshots every screen over made-up tabs, favorites and history on every push (job
+  `screens`, artifact `screens`, plus `crashes.txt` and `frames.txt`); started by hand (workflow_dispatch) with
+  `shots`, it photographs only those. The hooks live only in `app/src/debug` (`DebugHooks`); release builds get the
+  no-op in `app/src/release`. Shots never fetch a page: `DemoPages` draws made-up sites under `.example` from words
+  (only while `DemoPages.on`). Add new screens to `.github/screens.sh`. Always start the app with a `shot`: the hooks
+  switch to the plain fade (`Ease.simple`), and the emulator's software graphics crash on the eased one.
+- Local check (if an Android SDK is around): `./gradlew testReleaseUnitTest assembleRelease`.
+
+## Code
+
+- Plain Kotlin, one module, package `com.theprobyte.browser`. No Jetpack Compose, no AndroidX, no XML layouts.
+  No dependencies at all (JUnit and org.json for JVM tests only). Pages are drawn by Android's own WebView.
+- Custom Views drawn on Canvas. Paints, RectFs and Paths are made once and reused. Redraw only while
+  something is moving (`Spring` + `Motion.run`). Use `Motion`'s springs and `Buzz` kinds, never new constants.
+- Comments say what the person sees. Text lives inline (no strings.xml beyond the app's name), in a short,
+  warm, plain voice: sentence case, no exclamation marks, numbers as digits. No dialogs: use the undo pill.
+- Numbers that change in place use tabular figures (`fontFeatureSettings = "tnum"`).
+- Commits: small, one change each, message says what changed for the person using it.
+
+## Rules (these are not style; don't bend them)
+
+- Kite itself sends nothing about the person: no accounts, no sync, no search suggestions as you type (nothing goes
+  to the search engine before Go), no usage numbers (`MetricsOptOut`). The internet is for the pages opened and for
+  Kite's updates (`Updater`: this repo's GitHub releases). Google's Safe Browsing stays on (the WebView's own).
+- Pages can't act by themselves: a new tab only from a tap (`onCreateWindow` with a user gesture), another app only
+  from a tap (`shouldOverrideUrlLoading`: `intent:` links lose their component and selector, `browser_fallback_url`
+  must be http(s)), no file or content access, no mixed content. Camera, microphone and where you are: the pill asks
+  first (`asks`), then Android; unanswered is no.
+- Trackers (`Trackers`, `assets/trackers.txt`, plain hosts) are never asked for unless the page is on that site.
+  What's typed is a search unless it's clearly an address (`Address.resolve`); `javascript:` typed is searched.
+- `allowBackup="false"`. History and favorites (`Store`, SQLite, one writer in order) and tabs (`tabs.json`, temp
+  file then rename) stay on the phone. Crash logs (`CrashLog`) hold stack traces only, never addresses.
+- Thumb first: everything you press lives in a `Page`'s bottom dock or low on the screen; the top is for reading.
+  Closing and taking out are taps, and the pill always brings them back; clearing site data is held (`HoldPill`).
+
+## Where things are
+
+| File | What it does |
+|---|---|
+| `MainActivity.kt` | The one activity: a stack of `Screen`s on the house springs (`Way`: SLIDE, RISE, FADE), back gestures, the system pickers (`launchForData` for a page's file chooser), `note` (the pill); `takeIntent`: a link (VIEW), a web search, shared or selected words ("Search in Kite") open in the new tab you're on or a new one (`BrowserScreen.openOutside`) |
+| `KiteApp.kt`, `Prefs.kt` | Start-up, `Buzz` kinds, `CrashLog`, `BuildInfo`; settings (engine, trackers, cookies, dark pages, hiding the dock, text size, history kept, the trackers count, look, vibration) |
+| `BrowserScreen.kt` | The browser: the tab's page fills the screen under the status bar (its `theme-color` drawn under the bar, icons light or dark to suit), the dock: back, the address pill, the tabs count, the menu; reading down a page the dock slips away (`hideDock`). Tabs (`newTab`, `select`, `close` with undo, `closeAll`, `step` for sliding the pill), `thumbNow` (PixelCopy, memory only), Back (the page's history, then a tab a link opened closes to its opener), downloads (DownloadManager), held links and pictures (`held`), the address's menu (`linkMenu`), the menu (Forward, Favorite, Share, Find as tiles; New tab, Favorites, History, Downloads, Desktop site, Open in an app, Settings; its header says secure or not and the trackers kept away), find on the page, full-screen video, permissions through the pill |
+| `Web.kt` | Each tab's WebView made the same way (`Web.make`: settings, `WebViewClient` and `WebChromeClient` talking to `WebHost`); `Web.apply` for what can change while open (text size, dark pages, desktop, third-party cookies, blocking) |
+| `Tabs.kt` | `Tab` (address, title, its WebView, picture, icon, progress, trackers kept away, opener, desktop, tint) and `Tabs` (all, current, saved to `tabs.json` in the background) |
+| `Bar.kt` | `AddressPill` (a lock or a warning, the site or what was searched, reload or stop, a mustard line for loading; slide for the next tab, hold for the link), `TabCount`, `SiteTile` (a page's icon, or its initials on glass) |
+| `NewTabPage.kt`, `Sky.kt` | A tab with no page: the hour's sky (`Sky`, from Chime's alarms room: dawn, day with clouds, dusk, night with stars and a crescent moon; off in Settings › Pages), a greeting, the trackers count, favorites 4 across (hold: new tab, copy, take out), the big search pill near the thumb |
+| `AddressScreen.kt` | Typing an address or a search, low in the dock: the page you're on (Copy, Share, Change), what you've been to lately; as you type, matching favorites and history, then "Search Bing for …" or "Go to …" nearest the field |
+| `TabsScreen.kt` | Every tab as a `TabCard` two across (its page's picture, name, a cross); the dock: back, New tab, Close every tab |
+| `ListsScreen.kt` | Favorites, or history by day (today lowest); search in the dock; a cross takes one out (undo); history's bin clears the last hour, today or everything (undo) |
+| `Address.kt`, `Trackers.kt` | `Engines` (Bing, Google, DuckDuckGo, Brave, Ecosia, Startpage), `Address` (what's typed, hosts, sites, what the pill shows, names, initials; tested in `AddressTest`); tracker matching (`Trackers.Rules`, tested in `TrackersTest`) |
+| `Store.kt` | Favorites (in memory too) and history in SQLite (`kite.db`), one writer and one reader thread; history older than Settings keeps is forgotten at start |
+| `DemoPages.kt` | Screenshots only: made-up favorites, history and pages |
+| `SettingsScreen.kt` | Settings as in the siblings: the hub (trackers kept away and Updates as cards, Make Kite your browser via `Default` (the browser role) until it is, a glass tile per page, `SettingsIndex` search in the dock) and `SettingsPageScreen` per `SettingsPage` (Search, Privacy, Pages, Look, Feel, Updates, Help) |
+| `Words.kt` | `fold`, counts, times of day, `Help.GESTURES` (Settings › Help: add new gestures there) |
+| `Updater.kt` | Notes' own updater, pointed at this repo |
+| `Theme.kt`, `Ui.kt`, `Motion.kt`, `Spring.kt`, `Sheet.kt`, `Glyphs.kt`, `UndoPill.kt`, `Bits.kt`, `Smoothness.kt` | The house kit, from Chime: Bloom's palette (or the wallpaper's), fonts, `Glass`, `Lens`, `Page` (frosted dock, pull down to rest lower), `SpringScroll`, `Sheet`, `HoldPill`, `MenuPop` (with `Hold.attach`, a `header` view on top, tiles across the top), `Press`, `RoundButton`, `PillRow`, the undo pill, `EmptyMark`, the smoothness meter. Kite's own glyphs: FORWARD, RELOAD, SHIELD, TABS |
+
+## Kotlin traps (each one broke Bloom at least once)
+
+- In a class with `init {}`, properties declared below the block are still null/0 while it runs. Declare above.
+- Two properties that refer to each other need explicit types ("recursive problem").
+- `super.x()` inside a lambda: wrap it in a private method.
+- An EditText reports its selection while it's still being built: listeners are set after.
+- `ViewPropertyAnimator` keeps `startDelay`: always `setStartDelay(0)`. A replaced animation never runs `withEndAction`.
+- Inside `Glass(...).apply { }` (any Drawable), a bare name can be the Drawable's own (`current` is `getCurrent()`).
+- Back needs `android:enableOnBackInvokedCallback="true"` (it's set).
