@@ -169,13 +169,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         bottom = b
         (strip.layoutParams as LayoutParams).let { if (it.height != t) { it.height = t; strip.layoutParams = it } }
         (stage.layoutParams as LayoutParams).let {
-            if (it.topMargin != t || it.leftMargin != l || it.rightMargin != r) {
-                it.topMargin = t; it.leftMargin = l; it.rightMargin = r; stage.layoutParams = it
-            }
+            if (it.leftMargin != l || it.rightMargin != r) { it.leftMargin = l; it.rightMargin = r; stage.layoutParams = it }
         }
+        fitTop(Tabs.now?.blank == true)
         fitStage()
         (dock.layoutParams as LayoutParams).let { if (it.bottomMargin != b + (6 * d).toInt()) { it.bottomMargin = b + (6 * d).toInt(); dock.layoutParams = it } }
-        newTab.inset(t, dockRoom())
         // Typing into the page: the dock steps aside so the field shows over the keyboard.
         if (typingInPage) { if (dockShown) { hideDock(); hidForTyping = !dockShown } }
         else if (!ime && hidForTyping) { hidForTyping = false; showDock() }
@@ -183,6 +181,16 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     private fun dockRoom() = (80 * d).toInt()
+
+    /**
+     * A page starts below the status bar; the new tab page reaches right up under it (and the camera), so its sky
+     * runs to the top of the screen with no edge, its words still starting below the bar.
+     */
+    private fun fitTop(blank: Boolean) {
+        val want = if (blank) 0 else top
+        (stage.layoutParams as LayoutParams).let { if (it.topMargin != want) { it.topMargin = want; stage.layoutParams = it } }
+        newTab.inset(if (blank) top else 0, dockRoom())
+    }
 
     override fun dockHeight(): Int = if (dockShown) dock.height + (6 * d).toInt() else if (line.visibility == View.VISIBLE) lineRoom else 0
 
@@ -510,6 +518,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             newTab.visibility = View.VISIBLE
             newTab.refresh()
         } else if (newTab.parent != null) stage.removeView(newTab)
+        fitTop(t.blank)
         if (animate && from != 0 && Motion.on) {
             val s = Motion.follow(1f)
             s.to(0f)
