@@ -40,12 +40,14 @@ class Tab(val id: Long, var url: String, var title: String) {
     var read = 0f
     /** Restored after a restart: once it loads, it goes back down to where it was read to. */
     var resume = false
+    /** A name of your own (renamed, or shortened by Tidy up), shown in place of its page's title. */
+    var label: String? = null
 
     /** Whether what it visits goes into history. */
     val remembers get() = !isPrivate && !peek
 
     val blank get() = url.isEmpty()
-    val name get() = if (blank) "New tab" else Address.name(title, url)
+    val name get() = if (blank) "New tab" else label ?: Address.name(title, url)
 }
 
 /** Every tab, in order, and which one is showing. Kept across restarts (addresses and titles only). */
@@ -61,6 +63,15 @@ object Tabs {
     fun make(url: String = "", title: String = ""): Tab = Tab(nextId++, url, title)
 
     fun indexOf(id: Long) = all.indexOfFirst { it.id == id }
+
+    /** [order] (some of the tabs, as you arranged them) put into the places those tabs had, the rest left where they are. */
+    fun reorder(order: List<Tab>) {
+        val now = this.now
+        val places = order.map { all.indexOf(it) }.filter { it >= 0 }.sorted()
+        if (places.size != order.size) return
+        for ((k, at) in places.withIndex()) all[at] = order[k]
+        current = all.indexOf(now).coerceAtLeast(0)
+    }
     fun byId(id: Long) = all.firstOrNull { it.id == id }
 
     /** A week untouched: the tabs page folds it into the pile, and Tidy offers it one by one. */
@@ -87,6 +98,7 @@ object Tabs {
                     tab.resume = tab.read > 0.02f
                     t.optString("shot").takeIf { Shots.okKey(it) }?.let { tab.key = it }
                     tab.desktop = t.optBoolean("desktop", false)
+                    tab.label = t.optString("label").takeIf { it.isNotBlank() }
                     all.add(tab)
                 }
                 current = o.optInt("current", 0)
@@ -107,6 +119,7 @@ object Tabs {
             if (t.read > 0.02f) put("read", (t.read * 1000).toInt() / 1000.0)
             if (!t.blank) put("shot", t.key)
             if (t.desktop) put("desktop", true)
+            t.label?.let { put("label", it) }
         })
         val at = kept.indexOf(now).let { if (it >= 0) it else kept.indexOfLast { all.indexOf(it) < current }.coerceAtLeast(0) }
         val text = JSONObject().put("tabs", a).put("current", at).toString()

@@ -79,6 +79,11 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val at = IntArray(2)
     private val me = IntArray(2)
 
+    /** Where a card's menu opens from (laid over the card held in the grid). */
+    private val menuAt = View(context)
+    private val spotGrid = IntArray(2)
+    private val spotMe = IntArray(2)
+
     init {
         // Nothing of its own behind it: until it has come in, the page under it shows through.
         background = null
@@ -123,7 +128,10 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             Buzz.buzz(v, Buzz.Kind.TICK)
             val rows = ArrayList<MenuPop.Row>()
             if (!privateSide) rows.add(MenuPop.Row("New private tab", Glyphs.G.EYE, color = Retro.TEAL) { host.pop(); browser.newTab(isPrivate = true) })
+            if (!privateSide) rows.add(MenuPop.Row("Tidy up", Glyphs.G.SPARKLE) { host.push(TidyUpScreen(host, browser)) })
             if (Tabs.all.any { Tabs.old(it) }) rows.add(MenuPop.Row("Tidy last week's tabs", Glyphs.G.LAYERS) { tidy() })
+            Folders.load(context)
+            rows.add(MenuPop.Row("Folders", Glyphs.G.FOLDER, detail = Folders.all.size.takeIf { it > 0 }?.toString()) { host.push(FoldersScreen(host, browser)) })
             if (gridK < 0.5f) rows.add(MenuPop.Row("See them all at once", Glyphs.G.TABS) { toGrid(1f) })
             // The browser's own places, as from its menu (Settings comes back here).
             rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR, gap = rows.isNotEmpty()) { host.push(ListsScreen(host, browser, ListsScreen.Kind.FAVORITES)) })
@@ -154,6 +162,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         grid.onOpen = { t, r -> open(t, r, grid) }
         grid.onClose = { t -> closeOne(t) }
         grid.onPile = { tidy() }
+        grid.onReorder = { order -> Tabs.reorder(order); Tabs.save(context); build(false, regrid = false) }
+        grid.onHold = { t, r -> cardMenu(t, r) }
+        addView(menuAt, LayoutParams(1, 1))
         behind.set(Tabs.now?.thumb)
         build(true)
         // Tabs not loaded since a restart show their soft pictures from last time.
@@ -512,7 +523,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     }
 
     /** What the carousel holds: this side's tabs (last week's folded into the pile, first), and where to start. */
-    private fun build(first: Boolean) {
+    private fun build(first: Boolean, regrid: Boolean = true) {
         val now = System.currentTimeMillis()
         val mine = Tabs.all.filter { it.isPrivate == privateSide }
         val old = if (privateSide) emptyList() else mine.filter { Tabs.old(it, now) }
@@ -530,7 +541,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             old.isNotEmpty() -> "${old.size} from last week folded away"
             else -> ""
         }
-        if (gridK > 0f) { grid.set(items, ride.center, old.size, false); grid.title = title.text.toString() }
+        if (gridK > 0f && regrid) grid.set(items, ride.center, old.size, false)
+        if (gridK > 0f) grid.title = title.text.toString()
         sayCenter()
         sayFoot()
         saySides()
@@ -576,6 +588,57 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 where.text = (if (t.blank) "" else Address.site(Address.host(t.url)) + " · ") + "$pos of $tabsShown"
             }
         }
+    }
+
+    /** A card held in the grid and let go: rename it, keep it in a folder for later, or close it. */
+    private fun cardMenu(t: Tab, r: RectF) {
+        grid.getLocationInWindow(spotGrid); getLocationInWindow(spotMe)
+        menuAt.layoutParams = LayoutParams(r.width().toInt(), r.height().toInt())
+        menuAt.translationX = r.left + spotGrid[0] - spotMe[0]
+        menuAt.translationY = r.top + spotGrid[1] - spotMe[1]
+        menuAt.requestLayout()
+        post {
+            val rows = ArrayList<MenuPop.Row>()
+            if (!t.blank) rows.add(MenuPop.Row("Rename", Glyphs.G.EDIT) { rename(t) })
+            if (!t.blank && !t.isPrivate) rows.add(MenuPop.Row("Keep in a folder", Glyphs.G.FOLDER) { folderMenu(t) })
+            rows.add(MenuPop.Row("Close", Glyphs.G.CLOSE, color = Retro.BRICK, gap = rows.isNotEmpty()) { closeOne(t) })
+            val head = Facts.view(context, t.name, if (t.blank) null else Address.site(Address.host(t.url)), emptyList())
+            MenuPop(context, menuAt, rows, { host.note(it) }, beside = true, header = head).open(this)
+        }
+    }
+
+    private fun rename(t: Tab) {
+        NameSheet.ask(this, "Rename the tab", t.name, "Rename") { name ->
+            t.label = if (name == Address.name(t.title, t.url)) null else name
+            Tabs.save(context)
+            build(false)
+            null
+        }
+    }
+
+    /** Which folder [t] is kept in: one of yours, or a new one. */
+    private fun folderMenu(t: Tab) {
+        Folders.load(context)
+        val rows = ArrayList<MenuPop.Row>()
+        for (f in Folders.all) rows.add(MenuPop.Row(f.name, Glyphs.G.FOLDER, detail = f.pages.size.toString()) { keepIn(t, f) })
+        rows.add(MenuPop.Row("New folder", Glyphs.G.PLUS, color = Retro.MUSTARD, gap = rows.isNotEmpty()) {
+            NameSheet.ask(this, "New folder", Address.siteTitle(t.title, t.url), "Keep it there") { name ->
+                keepIn(t, Folders.called(name))
+                null
+            }
+        })
+        post { MenuPop(context, menuAt, rows, { host.note(it) }, beside = true).open(this) }
+    }
+
+    /** [t] put away in [f]: it closes, kept there unloaded; the pill brings it back as it was. */
+    private fun keepIn(t: Tab, f: Folder) {
+        val snap = Folders.snapshot()
+        Folders.keep(context, f, listOf(t))
+        val back = browser.close(t, pill = false)
+        if (playingTab === t) hidePlaying()
+        Buzz.buzz(this, Buzz.Kind.CONFIRM)
+        build(false)
+        host.undo.show("Kept in ${f.name}") { back?.invoke(); Folders.restore(context, snap); build(false) }
     }
 
     private fun closeOne(t: Tab) {

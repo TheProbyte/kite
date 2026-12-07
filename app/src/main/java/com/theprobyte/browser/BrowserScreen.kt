@@ -107,6 +107,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         Trackers.load(context)
         Store.start(context)
         Tabs.restore(context)
+        Folders.load(context)
         // Kite closed while private tabs were open: what only they went to is forgotten now.
         if (prefs.privateSites.isNotEmpty()) Private.forgetAll(context)
         background = Backdrop()
@@ -756,6 +757,23 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         return t
     }
 
+    /** Pages kept in a folder, as tabs after this one: the first shown, the rest not loaded until you go to them. */
+    fun openKept(pages: List<Kept>) {
+        if (pages.isEmpty()) return
+        thumbNow()
+        var at = (Tabs.current + 1).coerceAtMost(Tabs.all.size)
+        val first = at
+        val now = System.currentTimeMillis()
+        for (k in pages) {
+            val t = Tabs.make(k.url, k.title)
+            t.label = k.label
+            t.seenAt = now
+            Tabs.all.add(at++, t)
+        }
+        Tabs.current = first
+        show(Tabs.all[first], from = 1)
+    }
+
     fun select(i: Int, from: Int = 0) {
         if (i !in Tabs.all.indices) return
         thumbNow()
@@ -1153,6 +1171,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             rows.add(MenuPop.Row("Copy link", Glyphs.G.COPY) { copy(t.url, "Link copied") })
             rows.add(MenuPop.Row("Share", Glyphs.G.SHARE) { share(t.url, t.title) })
             rows.add(MenuPop.Row("Change the address", Glyphs.G.EDIT) { openAddress(t.url) })
+            rows.add(MenuPop.Row("Rename the tab", Glyphs.G.TYPE) {
+                NameSheet.ask(this, "Rename the tab", t.name, "Rename") { name ->
+                    t.label = if (name == Address.name(t.title, t.url)) null else name
+                    Tabs.save(context)
+                    sayTab()
+                    null
+                }
+            })
             if (t.web != null) {
                 rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN, gap = true) { openInApp(t) })
                 if (hasNotes()) rows.add(MenuPop.Row("Send to Notes", Glyphs.G.NOTE) { sendToNotes(t) })
@@ -1441,6 +1467,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private fun forgetEverything() {
         Buzz.buzz(this, Buzz.Kind.CONFIRM)
         Shots.forgetAll(context)
+        Folders.forget(context)
         CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
         android.webkit.WebStorage.getInstance().deleteAllData()
         Store.clearHistory(context, 0L) { }
