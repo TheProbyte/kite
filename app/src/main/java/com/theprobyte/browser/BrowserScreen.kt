@@ -625,10 +625,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         return n
     }
 
-    /** Where the dock's glass is (the line's, while melted), for the tabs to grow out of and go back into. */
+    /** Where the dock's glass is (while melted, a pill round the line's name), for the tabs to grow out of and go back into. */
     fun dockRect(out: RectF) {
         if (dockShown && dock.visibility == View.VISIBLE) out.set(dock.left.toFloat(), dock.top.toFloat(), dock.right.toFloat(), dock.bottom.toFloat())
-        else out.set(line.left.toFloat(), line.top.toFloat(), line.right.toFloat(), (line.bottom - bottom).toFloat())
+        else { line.namePill(out); out.offset(line.left.toFloat(), line.top.toFloat()) }
     }
     /** Whether the dock is up (else the line). */
     val dockUp get() = dockShown && dock.visibility == View.VISIBLE

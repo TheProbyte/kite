@@ -737,7 +737,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 ride.restRect(to)
                 ride.getLocationInWindow(at); getLocationInWindow(me)
                 to.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat() - page.translationY)
-                val start = if (browser.dockUp) 26 * d else 0f
+                // From the line, a pill of glass gathers round its name and grows into the card.
+                val start = if (browser.dockUp) 26 * d else from.height() / 2f
                 radius = start + (16 * d - start) * kk
                 m = kk
             }
@@ -770,7 +771,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             if (!zoom) {
                 // The dock's own glass, clearing as it becomes the card.
-                val g = 1f - step(0.12f, 0.7f, kk)
+                val g = (1f - step(0.12f, 0.7f, kk)) * (if (browser.dockUp) 1f else step(0f, 0.12f, kk))
                 if (g > 0f) {
                     glass.color = Retro.withAlpha(Retro.SHEET, 0.96f * g)
                     c.drawRoundRect(now, radius, radius, glass)

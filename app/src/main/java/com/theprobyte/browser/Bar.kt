@@ -457,6 +457,15 @@ class ReadLine(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** Where its name sits, as a pill of glass would hold it (in its own place): what the tabs grow out of. */
+    fun namePill(out: RectF) {
+        val cy = height - inset - 16 * d
+        var l = bandL + 14 * d
+        var r = bandR - 14 * d
+        if (r - l < 120 * d) { val m = if (r > l) (l + r) / 2 else width / 2f; l = m - 60 * d; r = m + 60 * d }
+        out.set(l, cy - 17 * d, r, cy + 17 * d)
+    }
+
     /** How far down the page is read, 0 to 1; -1 while it loads, when nothing's shown for it. */
     fun progress(k: Float) {
         val v = if (k < 0f) -1f else k.coerceIn(0f, 1f)
