@@ -386,8 +386,8 @@ class ReadLine(ctx: Context) : View(ctx) {
     /** The navigation bar under it (the fade is solid there, and its words stay above). */
     var inset = 0
         set(v) { if (field != v) { field = v; fadeFor = -1; invalidate() } }
-    /** How clearly the words show: dim while the dock is up over it, full once it has melted. */
-    var lit = 1f
+    /** How clearly it shows: nothing while the dock is up over it, all of it once the dock has melted. */
+    var lit = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
     /** A finger sliding it sideways for the next tab: the words go with it, fading. */
     var slide = 0f
