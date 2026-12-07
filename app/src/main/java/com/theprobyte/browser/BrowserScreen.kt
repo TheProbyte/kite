@@ -741,7 +741,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** Downloads: in Crate, Kite's sibling, when it's on the phone; else Android's own list. */
     fun downloads() {
-        val crate = Intent("com.theprobyte.files.SHOW_DOWNLOADS").setPackage("com.theprobyte.files").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val crate = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).setPackage("com.theprobyte.files").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (crate.resolveActivity(context.packageManager) != null) try { host.startActivity(crate); return } catch (e: Exception) { }
         host.launchOutside(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
