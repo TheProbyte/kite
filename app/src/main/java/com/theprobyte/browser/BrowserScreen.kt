@@ -507,12 +507,20 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             }
         }
 
-        /** The line's own touches: a swipe up is taken from it; anything else is left for its tap and hold. */
+        /** Sliding the line sideways, for the next tab (as the address pill does). */
+        private var sideways = false
+
+        /**
+         * The line's own touches: a swipe up is taken from it (the tabs), a slide sideways goes to the next or the
+         * previous tab; anything else is left for its tap and hold.
+         */
         fun onLine(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { down(e); return false }
+                MotionEvent.ACTION_DOWN -> { down(e); sideways = false; return false }
                 MotionEvent.ACTION_MOVE -> {
                     if (active) { touch(e); return true }
+                    val dx = e.rawX - x0
+                    if (sideways) { line.slide = dx; return true }
                     vt?.addMovement(e)
                     if (wants(e)) {
                         v.cancelLongPress()
@@ -520,10 +528,44 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                         begin()
                         return true
                     }
+                    if (abs(dx) > slop && abs(dx) > abs(e.rawY - y0) * 1.2f) {
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        sideways = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        line.slide = dx
+                        return true
+                    }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (active) { touch(e); return true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (active) { touch(e); return true }
+                    if (sideways) {
+                        sideways = false
+                        val dx = e.rawX - x0
+                        vt?.let { it.computeCurrentVelocity(1000) }
+                        val vx = vt?.xVelocity ?: 0f
+                        vt?.recycle(); vt = null
+                        val go = e.actionMasked == MotionEvent.ACTION_UP && (abs(dx) > 56 * d || abs(vx) > 900 * d && abs(dx) > 16 * d)
+                        // Let go, the words ease back to the middle (the next tab's name, when it went).
+                        val from = if (go) -dx.coerceIn(-width * 0.3f, width * 0.3f) * 0.8f else dx
+                        if (go) step(if (dx < 0) 1 else -1)
+                        slideBack(from)
+                        return true
+                    }
+                }
             }
             return false
+        }
+
+        private val slideSpring = Motion.follow(0f)
+        private var slideRun: Motion.Runner? = null
+
+        private fun slideBack(from: Float) {
+            slideRun?.cancel()
+            slideSpring.snap(from)
+            slideSpring.to(0f)
+            line.slide = from
+            slideRun = Motion.run(line, slideSpring, { v -> line.slide = v }) { line.slide = 0f }
         }
     }
 
