@@ -52,11 +52,11 @@ object DebugHooks {
                 val b = browser(a)
                 b.postDelayed({ b.openAddress("trail") }, 800)
             }
-            "tabs" -> { tabs(1); val b = browser(a); b.postDelayed({ a.push(TabsScreen(a, b), slide = false) }, 2500) }
+            "tabs" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs() }, 2500) }
             "favorites" -> { tabs(3); val b = browser(a); a.push(ListsScreen(a, b, ListsScreen.Kind.FAVORITES), slide = false) }
             "history" -> { tabs(3); val b = browser(a); a.push(ListsScreen(a, b, ListsScreen.Kind.HISTORY), slide = false) }
             "settings" -> { tabs(3); browser(a); a.push(SettingsScreen(a), slide = false) }
-            "settings_search" -> {
+            "settings_find" -> {
                 tabs(3)
                 browser(a)
                 val s = SettingsScreen(a)
