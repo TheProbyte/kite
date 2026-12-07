@@ -58,6 +58,11 @@ object Tabs {
     fun indexOf(id: Long) = all.indexOfFirst { it.id == id }
     fun byId(id: Long) = all.firstOrNull { it.id == id }
 
+    /** A week untouched: the tabs page folds it into the pile, and Tidy offers it one by one. */
+    const val OLD_MS = 7 * 86_400_000L
+
+    fun old(t: Tab, now: Long = System.currentTimeMillis()) = !t.isPrivate && t !== Tabs.now && t.seenAt > 0L && now - t.seenAt > OLD_MS
+
     private fun file(ctx: Context) = File(ctx.filesDir, "tabs.json")
 
     /** Reads the tabs kept from last time (or one new tab). */
@@ -71,7 +76,8 @@ object Tabs {
                 for (i in 0 until a.length()) {
                     val t = a.getJSONObject(i)
                     val tab = make(t.optString("url"), t.optString("title"))
-                    tab.seenAt = t.optLong("seen", 0L)
+                    // Tabs kept before Kite noted when they were seen count from now, so none fold away at once.
+                    tab.seenAt = t.optLong("seen", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
                     tab.read = t.optDouble("read", 0.0).toFloat().coerceIn(0f, 1f)
                     tab.resume = tab.read > 0.02f
                     all.add(tab)

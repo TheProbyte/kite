@@ -70,6 +70,30 @@ object DebugHooks {
                 Tabs.all[1].seenAt = System.currentTimeMillis() - 20 * 60_000L
                 browser(a)
             }
+            "tabs_pile", "tidy" -> {
+                tabs(1)
+                val old = System.currentTimeMillis() - 9 * 86_400_000L
+                val extra = listOf(
+                    Tabs.make("https://tidepool.example/tides", "Tides this week · Tidepool"),
+                    Tabs.make("https://inkwell.example/notebooks", "Notebooks that lie flat · Inkwell"),
+                    Tabs.make("https://mapleradio.example/live", "Maple Radio, live"),
+                    Tabs.make("https://quietbank.example/", "Quiet Bank"),
+                )
+                for ((i, t) in extra.withIndex()) t.seenAt = old - i * 86_400_000L
+                Tabs.all.addAll(0, extra)
+                Tabs.current += extra.size
+                val b = browser(a)
+                b.postDelayed({ if (shot == "tidy") a.push(TidyScreen(a, b), slide = false) else b.demoTabs() }, 2500)
+            }
+            "tabs_private" -> {
+                tabs(1)
+                val p1 = Tabs.make("https://quietbank.example/", "Quiet Bank").apply { isPrivate = true }
+                val p2 = Tabs.make("https://inkwell.example/gifts", "Gifts for her · Inkwell").apply { isPrivate = true }
+                Tabs.all.addAll(listOf(p1, p2))
+                Tabs.current = Tabs.all.indexOf(p2)
+                val b = browser(a)
+                b.postDelayed({ b.demoTabs() }, 2500)
+            }
             "menu" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMenu() }, 2500) }
             "link_menu" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoLinkMenu() }, 2500) }
             "address" -> { tabs(0); val b = browser(a); b.postDelayed({ b.openAddress() }, 1500) }

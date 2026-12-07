@@ -454,10 +454,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         show(Tabs.all[i], from = from)
     }
 
-    /** Closes [t]; the pill brings it back (at the same place, with the same address). */
-    fun close(t: Tab, quietly: Boolean = false) {
+    /**
+     * Closes [t]; the pill brings it back (at the same place, with the same address). With [pill] false no pill
+     * shows: the returned function puts it back (without going to it), for a screen with its own Undo.
+     */
+    fun close(t: Tab, quietly: Boolean = false, pill: Boolean = true): (() -> Unit)? {
         val i = Tabs.all.indexOf(t)
-        if (i < 0) return
+        if (i < 0) return null
         Tabs.all.removeAt(i)
         val wasCurrent = i == Tabs.current
         t.web?.let { if (it === shownWeb) { stage.removeView(it); shownWeb = null }; it.stopLoading(); it.onPause() }
@@ -473,17 +476,22 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }
         val keep = t.web
         if (t.isPrivate) privateGone()
-        if (quietly) { keep?.destroy(); t.web = null; return }
-        host.undo.show("${t.name} closed") {
-            val at = i.coerceAtMost(Tabs.all.size)
-            // The new tab page left in its place goes again, if nothing was done with it.
-            if (Tabs.all.size == 1 && Tabs.all[0].blank && Tabs.all[0].web == null) Tabs.all.clear()
-            Tabs.all.add(at.coerceAtMost(Tabs.all.size), t)
-            Tabs.current = Tabs.all.indexOf(t)
-            show(t, from = 1)
-            onTop()
+        if (quietly) { keep?.destroy(); t.web = null; return null }
+        val back: (Boolean) -> Unit = { go ->
+            if (t !in Tabs.all) {
+                val at = i.coerceAtMost(Tabs.all.size)
+                // The new tab page left in its place goes again, if nothing was done with it.
+                val only = Tabs.all.size == 1 && Tabs.all[0].blank && Tabs.all[0].web == null
+                if (only) Tabs.all.clear()
+                val now = Tabs.now
+                Tabs.all.add(at.coerceAtMost(Tabs.all.size), t)
+                if (go || only) { Tabs.current = Tabs.all.indexOf(t); show(t, from = 1); onTop() }
+                else { Tabs.current = Tabs.all.indexOf(now).coerceAtLeast(0); sayTab(); Tabs.save(context) }
+            }
         }
+        if (pill) host.undo.show("${t.name} closed") { back(true) }
         main.postDelayed({ if (t !in Tabs.all) { t.web?.destroy(); t.web = null } }, UndoPill.HIDE_MS + 2000L)
+        return { back(false) }
     }
 
     /** Every tab closed but a fresh one; the pill brings them all back. */
@@ -640,7 +648,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         return true
     }
 
-    override fun closes(t: Tab) = close(t, quietly = true)
+    override fun closes(t: Tab) { close(t, quietly = true) }
 
     override fun handOut(t: Tab, i: Intent): Boolean = try {
         host.startActivity(i)

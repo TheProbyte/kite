@@ -38,6 +38,8 @@ object Help {
         "Hold the line" to "The thin line at the bottom takes you back to the top of the page",
         "Flick the dock down" to "It melts into the thin line at the bottom; it also melts by itself after a few seconds (Settings › Pages)",
         "Tap the line" to "The thin line at the bottom brings the dock back up, as does scrolling up a little",
+        "Slide the tabs" to "On the tabs page, sideways through them; flick the big one up to close it",
+        "Swipe a tab to tidy" to "In Tidy tabs, right keeps it, left closes it; Undo brings it back",
         "Hold a favorite" to "Open it in a new tab, copy its link, or take it out",
         "Hold a page in history" to "Open it in a new tab, copy or share its link",
         "Pull a page down" to "Settings and lists stay lower, the top in reach. Push up, or Back, to put it back",
