@@ -160,6 +160,8 @@ object Web {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                // Another site: its icon is its own (the last site's big one doesn't stay).
+                if (Address.site(Address.host(url)) != Address.site(t.pageHost)) t.icon = null
                 t.url = url
                 t.pageHost = Address.host(url)
                 t.blocked = 0
@@ -174,9 +176,9 @@ object Web {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (desktop(view.context, t, url)) view.evaluateJavascript(WIDE, null)
                 t.url = url
                 if (!view.title.isNullOrEmpty()) t.title = view.title!!
-                if (desktop(view.context, t, url)) view.evaluateJavascript(WIDE, null)
                 host.finished(t)
             }
 
@@ -209,8 +211,23 @@ object Web {
                 if (t.remembers) view.url?.let { Store.titled(view.context, it, title) }
                 host.titled(t)
             }
+            override fun onReceivedTouchIconUrl(view: WebView, url: String?, precomposed: Boolean) {
+                // The site's big icon, for a sharp logo on its tile (its own site only; never private).
+                val page = view.url ?: return
+                if (url == null || !t.remembers) return
+                if ((t.icon?.width ?: 0) >= 96) return
+                TouchIcons.fetch(url, page) { b ->
+                    if ((t.icon?.width ?: 0) >= b.width) return@fetch
+                    t.icon = b
+                    Store.iconFor(view.context, page, b)
+                    host.iconed(t)
+                }
+            }
+
             override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
                 if (icon == null) return
+                // A small favicon never replaces a big icon already got.
+                if ((t.icon?.width ?: 0) > icon.width) return
                 t.icon = icon
                 if (t.remembers) view.url?.let { Store.iconFor(view.context, it, icon) }
                 host.iconed(t)

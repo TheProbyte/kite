@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * The address pill in the dock: a lock for a secure page, the site (or what was searched), and reload (stop
@@ -168,42 +169,123 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
 }
 
 /**
- * A site's tile: its icon on glass, or its 2 letters in a colour of its own (the same site, the same colour),
- * as Vault draws an item without a picture.
+ * A site's tile: its icon filling the whole squircle under a pane of glass (a light across its top, a lit rim), as
+ * Vault draws an app's mark; a logo with see-through edges sits on glass tinted its own colour; with no icon, its
+ * 2 letters in a colour of its own (the same site, the same colour).
  */
 class SiteTile(ctx: Context, private val sizeDp: Float = 56f) : View(ctx) {
     private val d = resources.displayMetrics.density
-    private val glass = Glass(16 * d * sizeDp / 56f, d, null, Glass.Depth.FLOAT)
-    private val letters = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textAlign = Paint.Align.CENTER }
-    private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val art = MarkArt(d)
     private val r = RectF()
     private var icon: Bitmap? = null
-    private var initials = "?"
-    private var tone = Retro.MUSTARD
-
-    init { background = glass }
+    private var url: String? = null
 
     fun set(url: String?, icon: Bitmap?) {
         this.icon = icon?.takeIf { it.width >= 16 }
-        initials = Address.initials(url)
-        val site = Address.site(Address.host(url))
-        tone = Retro.RING[(site.hashCode() and 0x7fffffff) % Retro.RING.size]
-        glass.glow = if (this.icon == null) tone else null
+        this.url = url
         invalidate()
     }
 
     override fun onMeasure(w: Int, h: Int) { val s = (sizeDp * d).toInt(); setMeasuredDimension(s, s) }
 
     override fun onDraw(c: Canvas) {
-        val b = icon
-        if (b != null) {
-            val s = width * 0.5f
-            r.set((width - s) / 2, (height - s) / 2, (width + s) / 2, (height + s) / 2)
-            c.drawBitmap(b, null, r, pic)
+        r.set(0f, 0f, width.toFloat(), height.toFloat())
+        art.draw(c, r, width * 0.29f, icon, url)
+    }
+}
+
+/** Draws a site's mark as glass ([SiteTile], a card with no picture). Paints and gradients made once. */
+class MarkArt(private val d: Float) {
+    private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val letters = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textAlign = Paint.Align.CENTER }
+    // A gradient one pixel tall, stretched over each tile with a matrix (nothing made per frame).
+    private val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, intArrayOf(Retro.withAlpha(android.graphics.Color.WHITE, 0.26f),
+            Retro.withAlpha(android.graphics.Color.WHITE, 0.06f), 0), floatArrayOf(0f, 0.42f, 0.62f), android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val foot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, intArrayOf(0, Retro.withAlpha(android.graphics.Color.BLACK, 0.22f)),
+            floatArrayOf(0.6f, 1f), android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, Retro.withAlpha(android.graphics.Color.WHITE, 0.42f),
+            Retro.withAlpha(android.graphics.Color.WHITE, 0.07f), android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val m = android.graphics.Matrix()
+    private val clip = android.graphics.Path()
+    private val inner = RectF()
+
+    fun draw(c: Canvas, r: RectF, radius: Float, icon: Bitmap?, url: String?) {
+        clip.reset()
+        clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
+        c.save()
+        c.clipPath(clip)
+        val look = icon?.let { Looks.of(it) }
+        if (icon != null && look != null) {
+            if (look.solid) {
+                // The icon's own square fills the tile.
+                c.drawBitmap(icon, null, r, pic)
+            } else {
+                // A logo with clear edges: glass in its own colour behind it, the logo large on it.
+                fill.color = Retro.blend(Retro.SHEET, look.color, 0.38f)
+                c.drawRect(r, fill)
+                val s = r.width() * 0.66f
+                inner.set(r.centerX() - s / 2, r.centerY() - s / 2, r.centerX() + s / 2, r.centerY() + s / 2)
+                c.drawBitmap(icon, null, inner, pic)
+            }
         } else {
-            letters.textSize = width * 0.36f
+            val site = Address.site(Address.host(url))
+            val tone = Retro.RING[(site.hashCode() and 0x7fffffff) % Retro.RING.size]
+            fill.color = Retro.blend(Retro.SHEET, tone, 0.22f)
+            c.drawRect(r, fill)
+            letters.textSize = r.width() * 0.36f
             letters.color = Retro.blend(tone, Retro.INK, 0.25f)
-            c.drawText(initials, width / 2f, height / 2f + letters.textSize * 0.35f, letters)
+            c.drawText(Address.initials(url), r.centerX(), r.centerY() + letters.textSize * 0.35f, letters)
+        }
+        // The pane of glass over it: light across the top, a little shade at the foot.
+        m.setScale(1f, r.height()); m.postTranslate(0f, r.top)
+        shine.shader.setLocalMatrix(m)
+        foot.shader.setLocalMatrix(m)
+        c.drawRect(r, shine)
+        c.drawRect(r, foot)
+        c.restore()
+        rim.strokeWidth = max(1f, d * r.width() / (56 * d))
+        rim.shader.setLocalMatrix(m)
+        val h = rim.strokeWidth / 2
+        inner.set(r.left + h, r.top + h, r.right - h, r.bottom - h)
+        c.drawRoundRect(inner, radius - h, radius - h, rim)
+    }
+
+    /** What an icon is like, worked out once per picture: square to its edges, or a logo with clear edges, and its colour. */
+    private class Look(val solid: Boolean, val color: Int)
+
+    private object Looks {
+        private val seen = java.util.WeakHashMap<Bitmap, Look>()
+        fun of(b: Bitmap): Look? {
+            seen[b]?.let { return it }
+            if (b.isRecycled) return null
+            // A picture kept on the graphics chip can't be read here: it's shown whole.
+            if (b.config == Bitmap.Config.HARDWARE || b.width < 4 || b.height < 4) return Look(true, Retro.MUSTARD).also { seen[b] = it }
+            val w = b.width; val h = b.height
+            // Clear at any corner: a logo on nothing. Otherwise the icon is a tile of its own.
+            val corners = intArrayOf(b.getPixel(1, 1), b.getPixel(w - 2, 1), b.getPixel(1, h - 2), b.getPixel(w - 2, h - 2))
+            val solid = corners.all { android.graphics.Color.alpha(it) > 200 }
+            var rs = 0L; var gs = 0L; var bs = 0L; var n = 0L
+            val step = max(1, w / 12)
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    val p = b.getPixel(x, y)
+                    if (android.graphics.Color.alpha(p) > 160) { rs += android.graphics.Color.red(p); gs += android.graphics.Color.green(p); bs += android.graphics.Color.blue(p); n++ }
+                    x += step
+                }
+                y += step
+            }
+            val color = if (n == 0L) Retro.MUSTARD else android.graphics.Color.rgb((rs / n).toInt(), (gs / n).toInt(), (bs / n).toInt())
+            return Look(solid, color).also { seen[b] = it }
         }
     }
 }
