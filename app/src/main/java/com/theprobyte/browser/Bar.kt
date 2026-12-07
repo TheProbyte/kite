@@ -362,28 +362,43 @@ class MarkArt(private val d: Float) {
 }
 
 /**
- * The thin line the dock melts into while you read: a lock (or a warning for a plain http page) and the site,
- * in Space Mono, with how far down the page you are as a mustard line along its top. It has its own strip at
- * the bottom of the screen, and the page ends above it, so nothing is ever under it. Tap it for the dock.
+ * What the dock melts into while you read: no strip, a soft fade at the foot of the screen (the page runs on under
+ * it) with a lock (or a warning for a plain http page) and the site in Space Mono, and, with Settings › Pages ›
+ * How far you've read, a dot sliding down a short upright track beside it. While the page loads, light glides
+ * under the name ([LoadGlow]). It answers only around the name: the rest of the fade lets touches through to the
+ * page (a site's own bottom bar). Tap it for the dock, slide it sideways for the next tab, swipe up for the tabs.
  */
 class ReadLine(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
-    private val bg = Paint().apply { color = Retro.SHEET }
+    private val fadePaint = Paint()
+    private var fadeFor = -1
+    private var fadeTone = 0
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(Retro.INK, 0.16f) }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.MUSTARD }
     private val mark = RectF()
+    private val glowBox = RectF()
+    private val glow = LoadGlow(d)
+    private val clock = Motion.Clock()
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.6f * resources.displayMetrics.density }
     private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.mono; textSize = 12.5f * resources.displayMetrics.density }
-    /** The navigation bar under it (it draws there too, but keeps its words above). */
+    /** The navigation bar under it (the fade is solid there, and its words stay above). */
     var inset = 0
-        set(v) { if (field != v) { field = v; invalidate() } }
+        set(v) { if (field != v) { field = v; fadeFor = -1; invalidate() } }
     /** How clearly the words show: dim while the dock is up over it, full once it has melted. */
     var lit = 1f
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** A finger sliding it sideways for the next tab: the words go with it, fading. */
+    var slide = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
     private var host = ""
     private var warn = false
     /** How far down it's read, 0 to 1; below 0 while it loads (no mark then). */
     private var read = -1f
+    /** Loading, how far (0 to 1), or below 0 once loaded. */
+    private var loadK = -1f
+    /** Where it answers touches: around the name. */
+    private var bandL = 0f
+    private var bandR = 0f
 
     init {
         contentDescription = "Bring the bar up"
@@ -405,22 +420,67 @@ class ReadLine(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** The page loading [k] of the way (0 to 1), or -1 once it's loaded. */
+    fun loading(k: Float) {
+        if (k == loadK) return
+        if (loadK < 0f && k >= 0f) clock.rest()
+        loadK = k
+        invalidate()
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        // Only around the name (and low enough): elsewhere the fade is just a look, and the page gets the touch.
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            val low = e.y > height - inset - 40 * d
+            if (!low || e.x < bandL || e.x > bandR) return false
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
     override fun onDraw(c: Canvas) {
-        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
-        val cy = (height - inset) / 2f + 1 * d
-        val color = if (warn) Retro.BRICK else Retro.DIM
-        val a = lit.coerceIn(0f, 1f)
-        words.color = Retro.withAlpha(color, a)
-        ink.color = Retro.withAlpha(color, a)
+        val h = height.toFloat()
+        val foot = h - inset
+        // The fade: clear at the top, deepening to the house background by the words, solid over the navigation bar.
+        if (fadeFor != height || fadeTone != Retro.BG) {
+            fadeFor = height; fadeTone = Retro.BG
+            val bg = Retro.BG
+            val s = (foot / h).coerceIn(0.05f, 1f)
+            fadePaint.shader = LinearGradient(0f, 0f, 0f, h,
+                intArrayOf(Retro.withAlpha(bg, 0f), Retro.withAlpha(bg, 0.28f), Retro.withAlpha(bg, 0.72f), Retro.withAlpha(bg, 0.9f), Retro.withAlpha(bg, 0.94f)),
+                floatArrayOf(0f, s * 0.35f, s * 0.7f, s, 1f), Shader.TileMode.CLAMP)
+        }
+        fadePaint.alpha = (255 * lit.coerceIn(0f, 1f)).toInt()
+        c.drawRect(0f, 0f, width.toFloat(), h, fadePaint)
+        val cy = foot - 16 * d
+        val color = if (warn) Retro.BRICK else Retro.INK
+        val off = slide * 0.6f
+        val a = lit.coerceIn(0f, 1f) * (1f - abs(slide) / (width * 0.5f)).coerceIn(0f, 1f)
+        words.color = Retro.withAlpha(color, a * 0.86f)
+        ink.color = Retro.withAlpha(if (warn) Retro.BRICK else Retro.DIM, a)
         val text = TextUtils.ellipsize(host, words, width - 96 * d, TextUtils.TruncateAt.END)
         val tw = words.measureText(text, 0, text.length)
-        // Where you are on the page, as a scroll bar says it: a dot sliding down a short upright track beside
-        // the site (never a line filling across, which reads as still loading).
         val markW = if (read >= 0f) 14 * d else 0f
         val x = (width - tw - 18 * d - markW) / 2f
+        bandL = x - 28 * d
+        bandR = x + tw + 18 * d + markW + 28 * d
+        // Loading: light gliding along a slim glass bar under the name.
+        val loadingNow = loadK >= 0f && Motion.on
+        if (loadK >= 0f) {
+            glowBox.set(x - 6 * d, cy + 9 * d, x + tw + 24 * d + markW, cy + 12 * d)
+            glowBox.offset(off, 0f)
+            track.alpha = (41 * a).toInt()
+            c.drawRoundRect(glowBox, glowBox.height() / 2, glowBox.height() / 2, track)
+            glowBox.inset(0f, -2.5f * d)
+            clock.dt()
+            glow.draw(c, glowBox, glowBox.height() / 2, loadK, a * 1.4f, clock.nowMs)
+        }
+        c.save()
+        c.translate(off, 0f)
         Glyphs.draw(c, if (warn) Glyphs.G.GLOBE else Glyphs.G.LOCK, x + 6 * d, cy, 13 * d, ink)
         c.drawText(text, 0, text.length, x + 18 * d, cy + words.textSize * 0.35f, words)
-        val m = ((lit - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        // Where you are on the page, as a scroll bar says it: a dot sliding down a short upright track beside
+        // the site (never a line filling across, which reads as still loading).
+        val m = ((lit - 0.25f) / 0.75f).coerceIn(0f, 1f) * a
         if (read >= 0f && m > 0f) {
             val mx = x + 18 * d + tw + 11 * d
             val half = 7 * d
@@ -431,6 +491,8 @@ class ReadLine(ctx: Context) : View(ctx) {
             val r = 2.75f * d
             c.drawCircle(mx, cy - half + r * 0.6f + (2 * half - r * 1.2f) * read, r, fill)
         }
+        c.restore()
+        if (loadingNow) postInvalidateOnAnimation()
     }
 }
 

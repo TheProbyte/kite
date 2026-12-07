@@ -90,10 +90,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private var scrolled = 0
     /** The line's own strip above the navigation bar. */
     private val lineRoom = (34 * d).toInt()
+    /** The line's fade reaches this far above its words, so it starts softly over the page. */
+    private val fadeRoom = (34 * d).toInt()
     private val meltLater = Runnable { if (canMelt()) hideDock() }
     private val snapLater = Runnable { if (host.top() === this && Tabs.now?.blank == false) thumbNow() }
     /** The dock stepped aside for typing into the page: it comes back when the keyboard goes. */
     private var hidForTyping = false
+    /** How far the page sits below the top of the screen: the status bar's height, or 0 once it's under the bar (above init: show() moves it). */
+    private val edgeSpring = Motion.settle(0f)
+    private var edgeRun: Motion.Runner? = null
 
     init {
         Trackers.load(context)
@@ -187,9 +192,54 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
      * runs to the top of the screen with no edge, its words still starting below the bar.
      */
     private fun fitTop(blank: Boolean) {
-        val want = if (blank) 0 else top
-        (stage.layoutParams as LayoutParams).let { if (it.topMargin != want) { it.topMargin = want; stage.layoutParams = it } }
         newTab.inset(if (blank) top else 0, dockRoom())
+        edge(false)
+    }
+
+    private fun stageTop(v: Int) {
+        (stage.layoutParams as LayoutParams).let { if (it.topMargin != v) { it.topMargin = v; stage.layoutParams = it } }
+    }
+
+    /**
+     * Where the page starts. A tab with no page runs to the top of the screen. A page that melts starts below the
+     * status bar and, once read a little way down, slides up under the bar and the camera, so it fills the screen;
+     * back near its top it comes down below the bar again, so nothing's under the clock. It moves as a translation
+     * and is laid out again only once it lands (the page is resized once, as when a browser's bar hides), so at rest
+     * the page always ends where the screen does, its foot never pushed under the navigation bar.
+     */
+    private fun edge(animate: Boolean = true) {
+        val t = Tabs.now
+        val blank = t == null || t.blank
+        val w = shownWeb
+        val under = !blank && melts() && w != null && w.scrollY > top * 2
+        val want = if (blank || under) 0 else top
+        if (w == null || !animate || !Motion.on || !isLaidOut) {
+            edgeRun?.cancel(); edgeRun = null
+            stageTop(want)
+            w?.translationY = 0f
+            strip.alpha = if (under) 0f else 1f
+            return
+        }
+        val margin = (stage.layoutParams as LayoutParams).topMargin
+        val visual = margin + w.translationY
+        if (edgeRun != null && edgeSpring.target == want.toFloat()) return
+        if (edgeRun == null && margin == want && w.translationY == 0f) return
+        edgeRun?.cancel()
+        // While it moves, the stage starts at the top and the page is drawn lower; where it lands, laid out there.
+        stageTop(0)
+        w.translationY = visual
+        edgeSpring.snap(visual)
+        edgeSpring.to(want.toFloat())
+        var run: Motion.Runner? = null
+        run = Motion.run(w, edgeSpring, { v ->
+            if (w === shownWeb) { w.translationY = v; strip.alpha = if (top > 0) (v / top).coerceIn(0f, 1f) else 1f }
+        }) {
+            if (edgeRun === run) {
+                edgeRun = null
+                if (w === shownWeb) { stageTop(want); w.translationY = 0f }
+            }
+        }
+        edgeRun = run
     }
 
     override fun dockHeight(): Int = if (dockShown) dock.height + (6 * d).toInt() else if (line.visibility == View.VISIBLE) lineRoom else 0
@@ -205,14 +255,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now
         val reserve = when {
             t == null || t.blank -> 0
-            prefs.hideDock -> lineRoom
+            // The page runs on under the line, which is a soft fade with the site's name, not a strip of its own.
+            prefs.hideDock -> 0
             else -> (if (dock.height > 0) dock.height else (72 * d).toInt()) + (12 * d).toInt()
         }
         (stage.layoutParams as LayoutParams).let { if (it.bottomMargin != bottom + reserve) { it.bottomMargin = bottom + reserve; stage.layoutParams = it } }
         val show = melts()
         line.visibility = if (show) View.VISIBLE else View.GONE
         line.inset = bottom
-        (line.layoutParams as LayoutParams).let { if (it.height != lineRoom + bottom) { it.height = lineRoom + bottom; line.layoutParams = it } }
+        (line.layoutParams as LayoutParams).let { if (it.height != fadeRoom + lineRoom + bottom) { it.height = fadeRoom + lineRoom + bottom; line.layoutParams = it } }
         if (!show && !dockShown) { dockShown = true; meltK = 0f; dockRun?.cancel(); applyMelt(0f); dock.visibility = View.VISIBLE }
     }
 
@@ -272,6 +323,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private fun scrolledBy(y: Int, dy: Int) {
         readLine()
+        edge()
         // Once melted it stays so (scrolling back up included) until the line is tapped.
         if (y <= 0) { scrolled = 0; return }
         if ((dy > 0) != (scrolled > 0)) scrolled = 0
@@ -582,6 +634,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now
         pill.set(t)
         if (t != null && !t.blank) line.set(Address.shown(t.url), t.url.startsWith("http:"))
+        sayLoading(t)
         backButton.alpha = if (t != null && (t.web?.canGoBack() == true || t.opener != 0L)) 1f else 0.45f
     }
 
@@ -791,7 +844,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     // ---- What a page tells us ----
 
-    override fun progressed(t: Tab) { if (t === Tabs.now) { pill.set(t); readLine() } }
+    override fun progressed(t: Tab) { if (t === Tabs.now) { pill.set(t); sayLoading(t); readLine() } }
+
+    /** The line's light while the page loads. */
+    private fun sayLoading(t: Tab?) {
+        line.loading(if (t != null && !t.blank && t.progress < 100) (t.progress / 100f).coerceAtLeast(0.08f) else -1f)
+    }
     override fun started(t: Tab) {
         t.web?.let { Web.apply(it, t, prefs) }
         if (pickRow.visibility == View.VISIBLE && t === Tabs.now) endPick()
