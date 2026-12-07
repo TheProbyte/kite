@@ -251,8 +251,9 @@ class SiteTile(ctx: Context, private val sizeDp: Float = 56f) : View(ctx) {
 class ReadLine(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val bg = Paint().apply { color = Retro.SHEET }
-    private val track = Paint().apply { color = Retro.withAlpha(Retro.INK, 0.06f) }
-    private val fill = Paint().apply { color = Retro.MUSTARD }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(Retro.INK, 0.16f) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.MUSTARD }
+    private val mark = RectF()
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.6f * resources.displayMetrics.density }
     private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.mono; textSize = 12.5f * resources.displayMetrics.density }
     /** The navigation bar under it (it draws there too, but keeps its words above). */
@@ -263,7 +264,8 @@ class ReadLine(ctx: Context) : View(ctx) {
         set(v) { if (field != v) { field = v; invalidate() } }
     private var host = ""
     private var warn = false
-    private var read = 0f
+    /** How far down it's read, 0 to 1; below 0 while it loads (no mark then). */
+    private var read = -1f
 
     init {
         contentDescription = "Bring the bar up"
@@ -277,9 +279,9 @@ class ReadLine(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    /** How far down the page is read, 0 to 1 (or how far it has loaded, while it loads). */
+    /** How far down the page is read, 0 to 1; -1 while it loads, when nothing's shown for it. */
     fun progress(k: Float) {
-        val v = k.coerceIn(0f, 1f)
+        val v = if (k < 0f) -1f else k.coerceIn(0f, 1f)
         if (abs(v - read) < 0.002f) return
         read = v
         invalidate()
@@ -287,24 +289,30 @@ class ReadLine(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
-        // The line itself shows only as the dock melts, so none of it peeks out beside the dock.
-        val m = ((lit - 0.25f) / 0.75f).coerceIn(0f, 1f)
-        if (m > 0f) {
-            track.color = Retro.withAlpha(Retro.INK, 0.06f * m)
-            fill.alpha = (255 * m).toInt()
-            c.drawRect(0f, 0f, width.toFloat(), 2 * d, track)
-            if (read > 0f) c.drawRect(0f, 0f, width * read, 2 * d, fill)
-        }
         val cy = (height - inset) / 2f + 1 * d
         val color = if (warn) Retro.BRICK else Retro.DIM
         val a = lit.coerceIn(0f, 1f)
         words.color = Retro.withAlpha(color, a)
         ink.color = Retro.withAlpha(color, a)
-        val text = TextUtils.ellipsize(host, words, width - 80 * d, TextUtils.TruncateAt.END)
+        val text = TextUtils.ellipsize(host, words, width - 96 * d, TextUtils.TruncateAt.END)
         val tw = words.measureText(text, 0, text.length)
-        val x = (width - tw - 18 * d) / 2f
+        // Where you are on the page, as a scroll bar says it: a dot sliding down a short upright track beside
+        // the site (never a line filling across, which reads as still loading).
+        val markW = if (read >= 0f) 14 * d else 0f
+        val x = (width - tw - 18 * d - markW) / 2f
         Glyphs.draw(c, if (warn) Glyphs.G.GLOBE else Glyphs.G.LOCK, x + 6 * d, cy, 13 * d, ink)
         c.drawText(text, 0, text.length, x + 18 * d, cy + words.textSize * 0.35f, words)
+        val m = ((lit - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        if (read >= 0f && m > 0f) {
+            val mx = x + 18 * d + tw + 11 * d
+            val half = 7 * d
+            track.alpha = (41 * m).toInt()
+            mark.set(mx - 1.25f * d, cy - half, mx + 1.25f * d, cy + half)
+            c.drawRoundRect(mark, 1.25f * d, 1.25f * d, track)
+            fill.alpha = (255 * m).toInt()
+            val r = 2.75f * d
+            c.drawCircle(mx, cy - half + r * 0.6f + (2 * half - r * 1.2f) * read, r, fill)
+        }
     }
 }
 

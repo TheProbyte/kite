@@ -259,12 +259,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         else if (scrolled < -28 * d) showDock()
     }
 
-    /** The line's mustard: how far it has loaded while loading, then how far down it's read. */
+    /** The line's mark: how far down it's read (nothing while it loads). */
     @Suppress("DEPRECATION")
     private fun readLine() {
         val t = Tabs.now ?: return
         val w = shownWeb
-        if (t.progress < 100 || w == null) { line.progress(t.progress / 100f); return }
+        if (t.progress < 100 || w == null) { line.progress(-1f); return }
         // Until the page knows its height it reads as not started; a page that fits the screen is all read.
         if (w.contentHeight == 0) { line.progress(0f); return }
         val range = w.contentHeight * w.scale - w.height
