@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Gravity
@@ -648,7 +649,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         playing.gravity = Gravity.CENTER_VERTICAL
         playing.setPadding((12 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
         val tile = SiteTile(context, 40f)
-        tile.set(t.url, t.icon)
+        tile.set(t.url, t.icon, t.title)
         playing.addView(tile)
         val words = Ui.vbox(context)
         val label = Ui.label(context, "")
@@ -1409,7 +1410,7 @@ class TidyScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     }
 }
 
-/** One tab to keep or close: its page (or its initials), its name and site, how long it's been. Swipe it. */
+/** One tab to keep or close: its page (or its name in print), its name and site, how long it's been. Swipe it. */
 @SuppressLint("ViewConstructor")
 class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) -> Unit) : FrameLayout(ctx) {
     private val d = resources.displayMetrics.density
@@ -1423,28 +1424,11 @@ class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) 
         box.background = Glass(26 * d, d, null, Glass.Depth.FLOAT)
         box.setPadding((14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
         val pic = object : View(ctx) {
-            private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            private val clip = Path()
+            private val art = CardArt(d)
             private val r = RectF()
-            private val big = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textAlign = Paint.Align.CENTER }
             override fun onDraw(c: Canvas) {
                 r.set(0f, 0f, width.toFloat(), height.toFloat())
-                clip.reset(); clip.addRoundRect(r, 16 * d, 16 * d, Path.Direction.CW)
-                c.save(); c.clipPath(clip)
-                val b = t.thumb
-                val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
-                if (b != null) {
-                    val s = max(width / b.width.toFloat(), height / b.height.toFloat())
-                    val src = android.graphics.Rect(0, 0, min(b.width, (width / s).toInt()), min(b.height, (height / s).toInt()))
-                    c.drawBitmap(b, src, r, p)
-                } else {
-                    p.color = Retro.withAlpha(tone, 0.16f)
-                    c.drawRect(r, p)
-                    big.textSize = width * 0.22f
-                    big.color = tone
-                    c.drawText(Address.initials(t.url), r.centerX(), r.centerY() + big.textSize * 0.32f, big)
-                }
-                c.restore()
+                art.draw(c, t, r, 16 * d, 0f)
             }
         }
         box.addView(pic, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
@@ -1545,17 +1529,86 @@ class CardArt(private val d: Float) {
                 small.textSize = 12.5f * d
                 if (r.width() > 90 * d) c.drawText("New tab", r.centerX(), cy + 38 * d, small)
             } else {
-                // Its site's mark, big, as glass.
-                val s = min(r.width() * 0.46f, 96 * d)
-                tile.set(r.centerX() - s / 2, cy - s / 2, r.centerX() + s / 2, cy + s / 2)
-                mark.draw(c, tile, s * 0.29f, t.icon?.takeIf { it.width >= 16 }, t.url)
-                if (r.width() > 90 * d) {
-                    small.textSize = 12f * d
-                    val site = TextUtils.ellipsize(Address.site(Address.host(t.url)), small, r.width() - 20 * d, TextUtils.TruncateAt.END)
-                    c.drawText(site, 0, site.length, r.centerX(), tile.bottom + 24 * d, small)
-                }
+                paper(c, t, r, tone)
             }
         }
         c.restore()
+    }
+
+    // A tab not loaded since a restart, with no picture kept: a page printed in words, never letters that read
+    // as an app's icon. Its site small in mono capitals (its own icon beside it only if it has a real one), its
+    // short name big in the serif, and a few soft lines for the page under it. Laid out once at [REF] across and
+    // scaled to the card, so a card growing or shrinking never lays words out again.
+    private val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { letterSpacing = 0.14f }
+    private val head = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val lineP = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, Retro.withAlpha(android.graphics.Color.WHITE, 0.07f), 0,
+            android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val m = android.graphics.Matrix()
+    private val bar = RectF()
+    private val laid = java.util.WeakHashMap<Tab, Laid>()
+    private class Laid(val key: String, val label: CharSequence, val title: StaticLayout)
+    private val ref = 180 * d
+
+    private fun laidOut(t: Tab, icon: Boolean): Laid {
+        val key = "${t.title}\n${t.url}\n$icon\n${Fonts.display.hashCode()}"
+        laid[t]?.takeIf { it.key == key }?.let { return it }
+        val pad = 16 * d
+        label.typeface = Fonts.mono
+        label.textSize = 10.5f * d
+        val room = ref - 2 * pad - (if (icon) 26 * d else 0f)
+        val site = TextUtils.ellipsize(Address.site(Address.host(t.url)).uppercase(), label, room, TextUtils.TruncateAt.END)
+        head.typeface = Fonts.display
+        head.textSize = 21f * d
+        val name = Address.shortName(t.title, t.url)
+        val title = StaticLayout.Builder.obtain(name, 0, name.length, head, (ref - 2 * pad).toInt())
+            .setMaxLines(4).setEllipsize(TextUtils.TruncateAt.END).setLineSpacing(0f, 1.04f).setIncludePad(false).build()
+        return Laid(key, site, title).also { laid[t] = it }
+    }
+
+    private fun paper(c: Canvas, t: Tab, r: RectF, tone: Int) {
+        m.setScale(1f, r.height() * 0.45f); m.postTranslate(0f, r.top)
+        shine.shader.setLocalMatrix(m)
+        c.drawRect(r, shine)
+        val icon = t.icon?.takeIf { it.width >= 16 }
+        val l = laidOut(t, icon != null)
+        val k = r.width() / ref
+        val pad = 16 * d
+        c.save()
+        c.translate(r.left, r.top)
+        c.scale(k, k)
+        var x = pad
+        if (icon != null) {
+            tile.set(pad, pad, pad + 18 * d, pad + 18 * d)
+            mark.draw(c, tile, 5 * d, icon, t.url, t.title)
+            x += 26 * d
+        }
+        label.color = Retro.blend(tone, Retro.INK, 0.35f)
+        c.drawText(l.label, 0, l.label.length, x, pad + 13 * d, label)
+        val top = pad + 18 * d + 14 * d
+        c.save()
+        c.translate(pad, top)
+        head.color = Retro.INK
+        l.title.draw(c)
+        c.restore()
+        // The page's words, as soft bars, as far down as the card goes.
+        lineP.color = Retro.withAlpha(Retro.INK, 0.075f)
+        val end = r.height() / k - pad
+        var y = top + l.title.height + 18 * d
+        var i = 0
+        while (y + 6 * d <= end && i < 7) {
+            val w = (ref - 2 * pad) * WIDTHS[i % WIDTHS.size]
+            bar.set(pad, y, pad + w, y + 6 * d)
+            c.drawRoundRect(bar, 3 * d, 3 * d, lineP)
+            y += if (i % 4 == 3) 24 * d else 14 * d
+            i++
+        }
+        c.restore()
+    }
+
+    private companion object {
+        val WIDTHS = floatArrayOf(1f, 0.93f, 0.97f, 0.58f)
     }
 }
