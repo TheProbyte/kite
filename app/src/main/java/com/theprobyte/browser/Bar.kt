@@ -286,8 +286,14 @@ class ReadLine(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
-        c.drawRect(0f, 0f, width.toFloat(), 2 * d, track)
-        if (read > 0f) c.drawRect(0f, 0f, width * read, 2 * d, fill)
+        // The line itself shows only as the dock melts, so none of it peeks out beside the dock.
+        val m = ((lit - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        if (m > 0f) {
+            track.color = Retro.withAlpha(Retro.INK, 0.06f * m)
+            fill.alpha = (255 * m).toInt()
+            c.drawRect(0f, 0f, width.toFloat(), 2 * d, track)
+            if (read > 0f) c.drawRect(0f, 0f, width * read, 2 * d, fill)
+        }
         val cy = (height - inset) / 2f + 1 * d
         val color = if (warn) Retro.BRICK else Retro.DIM
         val a = lit.coerceIn(0f, 1f)

@@ -247,6 +247,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now ?: return
         val w = shownWeb
         if (t.progress < 100 || w == null) { line.progress(t.progress / 100f); return }
+        // Until the page knows its height it reads as not started; a page that fits the screen is all read.
+        if (w.contentHeight == 0) { line.progress(0f); return }
         val range = w.contentHeight * w.scale - w.height
         line.progress(if (range <= 1f) 1f else w.scrollY / range)
     }
