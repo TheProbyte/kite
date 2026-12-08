@@ -1036,6 +1036,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             if (!on) return
             val radius: Float
             val kk = k.coerceIn(0f, 1f)
+            // From the line (the dock melted), it's the page itself that shrinks into its card under the finger.
+            val shrinking = !zoom && !browser.dockUp
+            if (shrinking && kk <= 0.001f) return
             // The shape moves on an eased path: quick to leave the dock, gentle into the card.
             val m: Float
             if (zoom) {
@@ -1048,31 +1051,36 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 ride.restRect(to)
                 ride.getLocationInWindow(at); getLocationInWindow(me)
                 to.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat() - page.translationY)
-                // From the line, a pill of glass gathers round its name and grows into the card.
-                val start = if (browser.dockUp) 26 * d else from.height() / 2f
-                radius = start + (16 * d - start) * kk
+                if (shrinking) {
+                    // The whole page, square-cornered, rounding as it becomes the card.
+                    browser.pageRect(from)
+                    radius = 16 * d * kk
+                } else radius = 26 * d + (16 * d - 26 * d) * kk
                 m = kk
             }
             now.set(from.left + (to.left - from.left) * m, from.top + (to.top - from.top) * m,
                 from.right + (to.right - from.right) * m, from.bottom + (to.bottom - from.bottom) * m)
             // Growing into its page: the page itself, live, fitted to the card's width (its foot cut off by the card
             // until it fills the screen); the picture under it only shows where the page hasn't drawn.
-            val node = if (zoom && live) browser.sharpPicture() else null
-            if (node != null && to.width() > 0f) {
+            val node = if ((zoom && live) || shrinking) browser.sharpPicture() else null
+            // The page's own place: what the picture of it is drawn from.
+            val pageR = if (zoom) to else from
+            if (node != null && pageR.width() > 0f) {
                 clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)
                 c.save()
                 c.clipPath(clip)
                 c.drawColor(Retro.BG)
-                val s = now.width() / to.width()
+                val s = now.width() / pageR.width()
                 c.translate(now.left, now.top)
                 c.scale(s, s)
-                c.translate(-to.left, -to.top)
-                c.clipRect(to)
+                c.translate(-pageR.left, -pageR.top)
+                c.clipRect(pageR)
                 c.drawRenderNode(node)
                 c.restore()
             }
-            // Its page comes through the glass as it rises (from the dock it starts as glass alone).
-            val seen = if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
+            // Its page comes through the glass as it rises (from the dock it starts as glass alone); shrinking, the
+            // live page gives way to its card's picture as it lands.
+            val seen = if (shrinking) (if (node == null) 1f else step(0.55f, 1f, kk)) else if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
             if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen)
             // The page's dock (or line) comes with it, at its foot and its width, so it's there as the page lands.
             val f = if (zoom) step(0.15f, 0.7f, kk) else 0f
@@ -1094,7 +1102,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             if (!zoom) {
                 // The dock's own glass, clearing as it becomes the card.
-                val g = (1f - step(0.12f, 0.7f, kk)) * (if (browser.dockUp) 1f else step(0f, 0.12f, kk))
+                val g = if (shrinking) 0f else 1f - step(0.12f, 0.7f, kk)
                 if (g > 0f) {
                     glass.color = Retro.withAlpha(Retro.SHEET, 0.96f * g)
                     c.drawRoundRect(now, radius, radius, glass)
