@@ -113,6 +113,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private var edgeUnder = false
     /** This site › Room for its bar is on for the page shown: it sits between the status bar and the line, still. */
     private var roomNow = false
+    /** Room for its bar: the room under the page, in the colour along the page's own foot, so page and line are one. */
+    private val roomPaint = Paint()
 
     init {
         Trackers.load(context)
@@ -782,8 +784,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Set by the tabs page: whether its moving card is drawing the page itself right now (then it isn't drawn here). */
     var cardHasPage: (() -> Boolean)? = null
 
-    /** Room for its bar: the room under the page, in the colour along the page's own foot, so page and line are one. */
-    private val roomPaint = Paint()
 
     override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean {
         // A page draws in one place a frame: while the tabs' moving card is it, it's left out here.
