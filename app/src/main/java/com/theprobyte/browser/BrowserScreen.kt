@@ -1033,8 +1033,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // big card. Taller, the emulator the screenshots are taken on stopped answering.
         val stageAt = IntArray(2)
         stage.getLocationInWindow(stageAt)
-        val bottomEdge = minOf(at[1] + w.height, stageAt[1] + stage.height, height, maxOf(at[1], 0) + (w.width * 1.5f).toInt())
-        val src = Rect(at[0], maxOf(at[1], 0), at[0] + w.width, bottomEdge)
+        // From the top of the page's place, not the page's own top: near its top a page sits a status bar lower, and a
+        // picture from its own top, drawn where the page's place starts (its cover, its card growing), put it that much
+        // too high, so the page seemed to drop as it took over.
+        val from = maxOf(stageAt[1], 0)
+        val bottomEdge = minOf(at[1] + w.height, stageAt[1] + stage.height, height, from + (w.width * 1.5f).toInt())
+        val src = Rect(at[0], from, at[0] + w.width, bottomEdge)
         if (src.height() < 8) { done(); return }
         val bmp = Bitmap.createBitmap((src.width() / Shots.SCALE).toInt().coerceAtLeast(1), (src.height() / Shots.SCALE).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
@@ -1145,14 +1149,22 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     override fun finished(t: Tab) {
         if (t === Tabs.now) { pullDone(); (host.top() as? TabsScreen)?.loading(t) }
-        if (cover.tab === t) cover.fade()
         tidy(t)
-        // Back after a restart: down to where it was read to, once.
+        // Back after a restart: down to where it was read to, once, under its picture; the picture fades only once the
+        // page is there (and slid up under the bar as it'll be), so it never jumps in view.
         if (t.resume) {
             t.resume = false
             val k = t.read
-            if (k > 0.02f) t.web?.evaluateJavascript("(function(){var h=document.documentElement.scrollHeight-innerHeight;if(h>0)scrollTo(0,h*$k);})()", null)
-        }
+            val w = t.web
+            if (k > 0.02f && w != null) {
+                w.evaluateJavascript("(function(){var h=document.documentElement.scrollHeight-innerHeight;if(h>0)scrollTo(0,h*$k);})()") {
+                    if (w === shownWeb) edge(false)
+                    w.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) { if (cover.tab === t) cover.fade() }
+                    })
+                }
+            } else if (cover.tab === t) cover.fade()
+        } else if (cover.tab === t) cover.fade()
         if (t !== Tabs.now) { Tabs.save(context); return }
         sayTab()
         readLine()
