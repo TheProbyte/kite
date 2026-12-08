@@ -286,12 +286,15 @@ object Web {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                // A file the page makes and offers as a download lasts long enough to be saved.
+                if (url.startsWith("http")) view.evaluateJavascript(PageFiles.KEEP, null)
                 // As early as the page can be reached: a computer's width for Desktop site.
                 if (desktop(view.context, t, url)) view.evaluateJavascript(wide(width(view.context, url)), null)
                 host.painted(t)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (url.startsWith("http")) view.evaluateJavascript(PageFiles.KEEP, null)
                 if (desktop(view.context, t, url)) view.evaluateJavascript(wide(width(view.context, url)), null)
                 t.url = url
                 if (!view.title.isNullOrEmpty()) t.title = view.title!!

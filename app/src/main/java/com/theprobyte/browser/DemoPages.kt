@@ -85,7 +85,14 @@ header{padding:22px 18px 12px;font-weight:600}
 .grid div{height:260px;border-radius:10px}
 .bar{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));height:56px;border-radius:16px;
 background:#1b1e27;border:1px solid #2c303c;display:flex;align-items:center;padding:0 18px;color:#8a8f9c}
-</style></head><body><header>Images · Top day</header><div class="grid">$tiles</div><div class="bar">Imagine…</div></body></html>"""
+</style></head><body><header>Images · Top day</header><div class="grid">$tiles</div><div class="bar">Imagine…</div>
+<script>
+// As the picture makers do: a picture made in the page, offered as a download, and let go of in the same moment.
+function kiteDemoSave(){var c=document.createElement('canvas');c.width=640;c.height=640;var g=c.getContext('2d');
+var l=g.createLinearGradient(0,0,640,640);l.addColorStop(0,'#7a4b8c');l.addColorStop(1,'#e0a83a');g.fillStyle=l;g.fillRect(0,0,640,640);
+c.toBlob(function(b){var u=URL.createObjectURL(b);var a=document.createElement('a');a.href=u;a.download='Lumen sunrise.png';
+document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(u)},'image/png')}
+</script></body></html>"""
     }
 
     private fun page(bg: String, ink: String, accent: String, site: String, title: String, lead: String, parts: List<Pair<String, String>>): String {

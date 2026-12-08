@@ -29,6 +29,14 @@ object PageFiles {
 
     fun handles(url: String) = url.startsWith("blob:") || url.startsWith("data:")
 
+    /**
+     * Put into every page: a file the page made itself is let go a minute after the page says so, not at once. Sites
+     * (Gemini's pictures among them) offer one as a download and let it go in the same moment, before Kite can read it;
+     * held a minute, the download is still there to save. Nothing is read: the page's files just last a little longer.
+     */
+    const val KEEP = "(function(){if(URL.__kiteKeeps)return;URL.__kiteKeeps=1;var r=URL.revokeObjectURL;" +
+        "URL.revokeObjectURL=function(u){setTimeout(function(){r.call(URL,u)},60000)}})()"
+
     /** An ordinary download (http or https) handed to Android's DownloadManager, into Downloads; its name, or null if it couldn't start. */
     fun fetch(ctx: Context, url: String, agent: String, disposition: String?, mime: String?): String? {
         val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
@@ -45,8 +53,16 @@ object PageFiles {
         } catch (e: Exception) { null }
     }
 
-    /** Saves [url]'s file from [web]; [done] gets its name, or null if it couldn't be saved. On the main thread. */
-    fun save(ctx: Context, web: WebView, url: String, disposition: String?, mime: String?, done: (String?) -> Unit) {
+    /** What went wrong, in words, for the pill. */
+    const val GONE = "The page let go of that file before Kite could save it"
+    const val REFUSED = "Downloads wouldn't take that file"
+    const val BROKEN = "That file couldn't be read from the page"
+
+    /**
+     * Saves [url]'s file from [web]; [done] gets its name, or null and what went wrong ([GONE], [REFUSED], [BROKEN]).
+     * On the main thread.
+     */
+    fun save(ctx: Context, web: WebView, url: String, disposition: String?, mime: String?, done: (String?, String?) -> Unit) {
         if (url.startsWith("data:")) { fromData(ctx, url, disposition, done); return }
         val key = "__kiteFile" + java.lang.Long.toHexString(java.security.SecureRandom().nextLong())
         // Read into the page's own memory under a name only Kite knows, then taken a piece at a time.
@@ -60,27 +76,27 @@ object PageFiles {
         var uri: Uri? = null
         var name: String? = null
         var tries = 0
-        fun fail() {
+        fun fail(why: String) {
             val o = out; val u = uri
             writer.execute { try { o?.close() } catch (_: Exception) {}; if (u != null) try { ctx.contentResolver.delete(u, null, null) } catch (_: Exception) {} }
-            main.post { done(null) }
+            main.post { done(null, why) }
         }
         fun next() {
             web.evaluateJavascript(poll) { raw ->
                 val r = (try { JSONTokener(raw).nextValue() as? String } catch (_: Exception) { null }) ?: ""
                 when {
-                    r.isEmpty() -> if (++tries > 600) fail() else main.postDelayed({ next() }, 100)
-                    r == "E" -> fail()
+                    r.isEmpty() -> if (++tries > 600) fail(BROKEN) else main.postDelayed({ next() }, 100)
+                    r == "E" -> fail(GONE)
                     r.startsWith("T") -> {
                         val type = r.substring(1).ifEmpty { mime ?: "" }
                         val n = nameFor(url, disposition, type)
                         val made = create(ctx, n, type)
-                        if (made == null) { fail(); return@evaluateJavascript }
+                        if (made == null) { fail(REFUSED); return@evaluateJavascript }
                         uri = made.first; out = made.second; name = n
                         next()
                     }
                     r.startsWith("C") -> {
-                        val o = out ?: run { fail(); return@evaluateJavascript }
+                        val o = out ?: run { fail(BROKEN); return@evaluateJavascript }
                         val piece = r.substring(1)
                         writer.execute { try { o.write(Base64.decode(piece, Base64.DEFAULT)) } catch (_: Exception) {} }
                         next()
@@ -89,19 +105,19 @@ object PageFiles {
                         val o = out; val u = uri; val n = name
                         writer.execute {
                             val ok = try { o?.close(); u != null && finish(ctx, u) } catch (_: Exception) { false }
-                            main.post { done(if (ok) n else null) }
+                            main.post { done(if (ok) n else null, if (ok) null else REFUSED) }
                         }
                     }
-                    else -> fail()
+                    else -> fail(BROKEN)
                 }
             }
         }
         next()
     }
 
-    private fun fromData(ctx: Context, url: String, disposition: String?, done: (String?) -> Unit) {
+    private fun fromData(ctx: Context, url: String, disposition: String?, done: (String?, String?) -> Unit) {
         val comma = url.indexOf(',')
-        if (comma < 0) { done(null); return }
+        if (comma < 0) { done(null, BROKEN); return }
         val head = url.substring(5, comma)
         val type = head.substringBefore(';').ifEmpty { "text/plain" }
         val body = url.substring(comma + 1)
@@ -112,7 +128,7 @@ object PageFiles {
                 val made = create(ctx, n, type)
                 if (made == null) false else { made.second.use { it.write(bytes) }; finish(ctx, made.first) }
             } catch (_: Exception) { false }
-            main.post { done(if (ok) n else null) }
+            main.post { done(if (ok) n else null, if (ok) null else REFUSED) }
         }
     }
 

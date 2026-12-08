@@ -1415,8 +1415,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             // Made inside the page (a picture or video it built): Kite saves it itself.
             val w = t.web ?: run { host.note("That download couldn't start"); return }
             host.note("Saving it to Downloads")
-            PageFiles.save(context, w, url, disposition, mime) { name ->
-                if (name == null) host.note("That download couldn't be saved")
+            PageFiles.save(context, w, url, disposition, mime) { name, why ->
+                if (name == null) host.note(why ?: "That download couldn't be saved")
                 else host.undo.show("Saved $name to Downloads", "Show", forMs = 6000L) { downloads() }
             }
             return
