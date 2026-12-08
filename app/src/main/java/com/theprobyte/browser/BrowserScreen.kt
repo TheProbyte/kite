@@ -111,6 +111,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val edgeSpring = Motion.settle(0f)
     private var edgeRun: Motion.Runner? = null
     private var edgeUnder = false
+    /** This site › Room for its bar is on for the page shown: it sits between the status bar and the line, still. */
+    private var roomNow = false
 
     init {
         Trackers.load(context)
@@ -246,7 +248,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now
         val blank = t == null || t.blank
         val w = shownWeb
-        if (blank || !melts() || w == null) {
+        if (blank || !melts() || w == null || roomNow) {
             edgeRun?.cancel(); edgeRun = null
             stageTop(if (blank) 0 else top)
             w?.translationY = 0f
@@ -290,6 +292,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now
         // This site › Room for its bar: this one site's page ends just above the line.
         val room = t != null && !t.blank && prefs.hideDock && Sites.of(context, Address.host(t.url)).room
+        // Not slid down a status bar's height near its top, so its foot (and the site's bar) ends right above the line.
+        if (roomNow != room) { roomNow = room; edge(false) }
         val reserve = when {
             t == null || t.blank -> 0
             room -> lineRoom + fadeRoom / 3
