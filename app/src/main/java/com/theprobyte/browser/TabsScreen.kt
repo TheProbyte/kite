@@ -594,9 +594,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             old.isNotEmpty() -> "${old.size} from last week folded away"
             else -> ""
         }
-        // A count changing (a tab closed, say) changes in place, dipping out and back, rather than popping.
-        if (first || title.text.isEmpty()) { title.text = said; sub.text = under }
-        else if (title.text.toString() != said || sub.text.toString() != under) Motion.retell(listOf(title, sub)) { title.text = said; sub.text = under }
+        // A count changing (a tab closed, say) changes at once, as the card goes.
+        title.text = said; sub.text = under
         // A group whose tabs have all gone closes.
         if (inGroup?.let { g -> items.none { it?.group === g } } == true) {
             inGroup = null; grid.grouped = true; grid.onTitle = null; grid.titleTone = 0
@@ -622,7 +621,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             val row = ((sides.getChildAt(0) as? android.view.ViewGroup)?.getChildAt(0) as? android.view.ViewGroup) ?: return
             val words = arrayOf("Tabs $pub", "Private $priv")
             for (k in 0 until minOf(2, row.childCount)) (row.getChildAt(k) as? TextView)?.let { tv ->
-                if (tv.text.toString() != words[k]) Motion.retell(listOf(tv)) { tv.text = words[k] }
+                if (tv.text.toString() != words[k]) tv.text = words[k]
             }
             return
         }
@@ -670,9 +669,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
         }
         if (name.text.toString() == a && where.text.toString() == b) return
-        // The middle card's name changes in place as another comes to the middle: a quick dip, never a pop.
-        if (name.text.isEmpty()) { name.text = a; where.text = b }
-        else Motion.retell(listOf(name, where)) { name.text = a; where.text = b }
+        // The middle card's name changes at once as another comes to the middle (it's one line: nothing jumps).
+        name.text = a; where.text = b
     }
 
     /** The grid's cards: inside a group its tabs; otherwise every tab, a group's as one card (its first tab stands for it). */
@@ -862,7 +860,21 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
     private fun closeOne(t: Tab) {
         Buzz.buzz(this, Buzz.Kind.TICK)
-        browser.close(t)
+        val wasNow = t === Tabs.now
+        val back = browser.close(t, pill = false)
+        if (back != null) host.undo.show("${t.name} closed") {
+            back()
+            if (host.top() === this) {
+                // Still here: it drops back into the carousel where it was, live.
+                if (wasNow) { Tabs.current = Tabs.all.indexOf(t); browser.show(t, animate = false, later = true) }
+                if (t.isPrivate != privateSide) privateSide = t.isPrivate
+                build(false)
+            } else {
+                Tabs.current = Tabs.all.indexOf(t)
+                browser.show(t, from = 1)
+                browser.onTop()
+            }
+        }
         // Its sound goes with it.
         if (playingTab === t) hidePlaying()
         if (Tabs.all.none { it.isPrivate } && privateSide) privateSide = false
@@ -1238,9 +1250,21 @@ class TabRide(ctx: Context) : View(ctx) {
     private var pulling = false
     /** The middle card flicked away: closed once it has gone. */
     private var closing: Tab? = null
-    /** A card taken out: those after it close the gap from where they were (1 to 0, from [gapAt] on). */
-    private val gap = Motion.settle(0f)
+    /**
+     * A card taken out: those after it close the gap from where they were (1 to 0, from [gapAt] on), with a little
+     * bounce as they land. A card put back (undo): those after it make room (-1 to 0).
+     */
+    private val gap = Motion.pop(0f)
     private var gapAt = Int.MAX_VALUE
+    /** The flicked card drifting sideways with the finger and spinning as it flies off (degrees at the top). */
+    private val drift = Motion.follow(0f)
+    private var spin = 0f
+    /** Where a closed card vanished: a little burst of light there, in its colour. */
+    private var burstAt = 0L
+    private var burstX = 0f
+    private var burstY = 0f
+    private var burstTone = 0
+    private val burstP = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /** Which item is in the middle (fractional while moving). */
     private val pos = Motion.follow(0f)
@@ -1294,6 +1318,12 @@ class TabRide(ctx: Context) : View(ctx) {
             gone = list.size
             for (i in list.indices) if (list[i] !== was[i]) { gone = i; break }
         }
+        // One put back (undo): the others make room from where they are, and it drops back in from where it flew.
+        var added = -1
+        if (!first && gone < 0 && list.size == was.size + 1 && Motion.on) {
+            added = was.size
+            for (i in was.indices) if (list[i] !== was[i]) { added = i; break }
+        }
         if (gone >= 0) {
             val p = pos.value
             gapAt = gone
@@ -1302,6 +1332,23 @@ class TabRide(ctx: Context) : View(ctx) {
             pos.snap(if (gone < center) p - 1f else p)
             pos.to(c.toFloat())
             center = c.coerceAtLeast(0)
+        } else if (added >= 0) {
+            val p = pos.value
+            gapAt = added + 1
+            gap.snap(-1f); gap.to(0f)
+            // Before the middle, the cards it pushed along stay put: the view moves along with them.
+            pos.snap(if (added < center) p + 1f else p)
+            val c = at.coerceIn(0, list.size - 1)
+            pos.to(c.toFloat())
+            center = c
+            if (c == added) {
+                lift.snap(-this.gone); lift.to(0f)
+                drift.snap(drift.value); drift.to(0f)
+                closing = null
+                go()
+                contentDescription = "Tabs. Slide sideways to go through them"
+                return
+            }
         } else {
             gapAt = Int.MAX_VALUE
             gap.snap(0f)
@@ -1310,6 +1357,7 @@ class TabRide(ctx: Context) : View(ctx) {
         }
         closing = null
         lift.snap(0f)
+        drift.snap(0f)
         if (first && Motion.on) { rise.snap(0f); rise.to(1f) }
         contentDescription = "Tabs. Slide sideways to go through them"
         go()
@@ -1349,10 +1397,19 @@ class TabRide(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val dt = clock.dt()
-        val moving = lift.step(dt, clock.nowMs) or rise.step(dt, clock.nowMs) or gap.step(dt, clock.nowMs)
-        // Flicked away: once it has faded out of sight, it's closed.
-        closing?.let { t -> if (lift.value <= -gone * 0.97f) { closing = null; onClose(t) } }
-        if (items.isEmpty()) { if (moving) postInvalidateOnAnimation() else clock.rest(); return }
+        var moving = lift.step(dt, clock.nowMs) or rise.step(dt, clock.nowMs) or gap.step(dt, clock.nowMs) or drift.step(dt, clock.nowMs)
+        // Flicked away: once it has faded out of sight, it's closed, with a little burst where it went.
+        closing?.let { t ->
+            if (lift.value <= -gone * 0.97f) {
+                closing = null
+                nowRect(opened)
+                burstX = opened.centerX(); burstY = opened.centerY()
+                burstTone = art.toneOf(t)
+                burstAt = clock.nowMs
+                onClose(t)
+            }
+        }
+        if (items.isEmpty()) { moving = burst(c) or moving; if (moving) postInvalidateOnAnimation() else clock.rest(); return }
         val p = pos.value
         val newCenter = p.roundToInt().coerceIn(0, items.size - 1)
         if (newCenter != center) { center = newCenter; Buzz.buzz(this, Buzz.Kind.SOFT); onCenter() }
@@ -1372,7 +1429,26 @@ class TabRide(ctx: Context) : View(ctx) {
             if (abs(o) > 2.6f) continue
             card(c, i, o)
         }
+        moving = burst(c) or moving
         if (moving) postInvalidateOnAnimation() else clock.rest()
+    }
+
+    /** A closed card's burst: a ring of small lights flying out and fading where it went (half a second). */
+    private fun burst(c: Canvas): Boolean {
+        if (burstAt == 0L || !Motion.on) return false
+        val k = ((clock.nowMs - burstAt) / 520f)
+        if (k >= 1f) { burstAt = 0L; return false }
+        val out = 1f - (1f - k) * (1f - k) * (1f - k)
+        for (j in 0 until 12) {
+            val ang = j * (Math.PI.toFloat() / 6f) + (if (j % 2 == 0) 0.12f else -0.1f)
+            val reach = (if (j % 3 == 0) 74f else if (j % 3 == 1) 56f else 42f) * d * out
+            val x = burstX + kotlin.math.cos(ang) * reach
+            val y = burstY + kotlin.math.sin(ang) * reach * 0.8f
+            burstP.color = if (j % 2 == 0) burstTone else Retro.MUSTARD
+            burstP.alpha = (230 * (1f - k)).toInt()
+            c.drawCircle(x, y, (if (j % 3 == 0) 4.2f else 3f) * d * (1f - 0.6f * k), burstP)
+        }
+        return true
     }
 
     private var orderBuf = IntArray(16)
@@ -1405,12 +1481,22 @@ class TabRide(ctx: Context) : View(ctx) {
         val t = items[i]
         // The card the dock's glass is turning into (or growing into its page) is drawn by the tabs page.
         if (t != null && t === hidden) return
-        if (i == center && abs(o) < 0.5f && lift.value != 0f) {
+        var turn = 0f
+        if (i == center && abs(o) < 0.5f && (lift.value != 0f || drift.value != 0f)) {
             lifted(r)
-            // Flicked up, it shrinks and fades as it goes, gone well before any edge.
-            if (lift.value < 0f) { val f = (-lift.value / gone).coerceIn(0f, 1f); alpha *= (1f - f) * (1f - f * 0.3f) }
+            // Flicked up, it shrinks, turns and fades as it goes, gone well before any edge.
+            if (lift.value < 0f) {
+                val f = (-lift.value / gone).coerceIn(0f, 1f)
+                alpha *= (1f - f) * (1f - f * 0.3f)
+                turn = spin * f + drift.value / width * 14f
+            }
         }
         if (alpha <= 0.01f) return
+        if (turn != 0f) { c.save(); c.rotate(turn, r.centerX(), r.bottom) }
+        try { drawCard(c, t, alpha) } finally { if (turn != 0f) c.restore() }
+    }
+
+    private fun drawCard(c: Canvas, t: Tab?, alpha: Float) {
         val radius = 16 * d
         if (t == null) {
             // The pile alone fades through a layer (its fanned cards overlap); a card fades as it's drawn.
@@ -1433,7 +1519,7 @@ class TabRide(ctx: Context) : View(ctx) {
         val g = if (l > 0f) 1f + l / height * 0.35f else 1f - 0.22f * (-l / gone).coerceIn(0f, 1f)
         val cx = r.centerX(); val cy = r.centerY()
         r.set(cx - r.width() / 2 * g, cy - r.height() / 2 * g, cx + r.width() / 2 * g, cy + r.height() / 2 * g)
-        r.offset(0f, l)
+        r.offset(drift.value, l)
     }
 
     /** Where the middle card sits once still (in this view). */
@@ -1508,6 +1594,8 @@ class TabRide(ctx: Context) : View(ctx) {
                     invalidate()
                 } else if (mode == 2) {
                     lift.snap(min(0f, e.y - downY))
+                    // A little sideways with the finger too, leaning as it goes.
+                    drift.snap(dx * 0.45f)
                     invalidate()
                 } else if (mode == 3) {
                     // Down, the card grows toward its page under the finger (the tabs page draws it from here).
@@ -1537,14 +1625,20 @@ class TabRide(ctx: Context) : View(ctx) {
                     2 -> {
                         val t = items.getOrNull(center)
                         if (up && t != null && (lift.value < -90 * d || vy < -540 * d)) {
-                            // On up and away at the finger's speed, then closed once it's out of sight.
+                            // On up and away at the finger's speed, spinning the way it was thrown, then closed once
+                            // it's out of sight.
                             lift.snap(lift.value, min(vy, -900 * d))
                             lift.to(-gone)
+                            val lean = (vx / (1000 * d)) * 16f + drift.value / (40 * d)
+                            spin = (if (abs(lean) < 8f) (if (lean < 0f) -8f else 8f) else lean).coerceIn(-34f, 34f)
+                            drift.snap(drift.value, vx * 0.5f)
+                            drift.to(drift.value + (vx * 0.12f).coerceIn(-90 * d, 90 * d))
                             closing = t
                             postInvalidateOnAnimation()
                         } else {
                             lift.snap(lift.value, vy)
                             lift.to(0f)
+                            drift.snap(drift.value, vx * 0.3f); drift.to(0f)
                             postInvalidateOnAnimation()
                         }
                     }
