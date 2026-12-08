@@ -432,6 +432,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.dock = null
         morph.foot = null
         // The page's dock is what the tabs page's dock becomes as the card grows (with it melted, the tabs' dock sinks away).
+        // Opening a tab always lands with its dock up, so the tabs page's dock morphs into it.
+        browser.dockBack()
         fromDock = browser.dockUp
         if (fromDock) { dockFrom(); backFrom = browser.backAlphaFor(t) }
         address.set(t)

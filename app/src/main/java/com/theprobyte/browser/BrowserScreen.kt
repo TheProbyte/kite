@@ -766,6 +766,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Whether the dock is up (else the line). */
     val dockUp get() = dockShown && dock.visibility == View.VISIBLE
 
+    /** A tab opened from the tabs page lands with the dock up (it melts again a few seconds later), whatever it was. */
+    fun dockBack() {
+        if (dockUp && meltK == 0f) return
+        dockRun?.cancel()
+        dockShown = true; meltK = 0f
+        dock.visibility = View.VISIBLE
+        applyMelt(0f)
+    }
+
     /**
      * Whether [t]'s page is what's on the screen now, drawn and whole (not its picture over a page still being made):
      * then its card can be the page itself, live, from the sharp picture.
@@ -1285,6 +1294,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         lightBars(0)
         sayTab()
         fitStage()
+        // Going to a page always brings the dock up (melted or not); it melts again as usual, or is flicked down.
+        if (host.top() === this) showDock()
     }
     override fun painted(t: Tab) {
         if (t === Tabs.now) pullDone()
