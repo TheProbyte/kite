@@ -75,6 +75,8 @@ class AddressScreen(host: MainActivity, private val browser: BrowserScreen, star
         val q = text.trim()
         val now = Tabs.now
         val showingPage = !typed && now != null && !now.blank
+        // The page you're on is there as the screen rises; what's lately comes in under it when it's read.
+        if (showingPage && pageCard == null) fill(q, emptyList(), emptyList(), true)
         if (q.isEmpty() || showingPage) {
             Store.history(context, "", 5) { recent -> if (n == asked) fill(q, emptyList(), recent, showingPage) }
             return
@@ -86,44 +88,118 @@ class AddressScreen(host: MainActivity, private val browser: BrowserScreen, star
         Store.suggest(context, q) { hits -> if (n == asked) fill(q, favs, hits.filter { h -> favs.none { it.url == h.url } }.take(5), false) }
     }
 
-    /** The rows, best nearest the field (the list sits low, so the last one added is closest to the thumb). */
+    // What fill keeps between keystrokes, so rows stay where they are as you type and only what changed moves.
+    private var pageLabel: View? = null
+    private var pageCard: View? = null
+    private val latelyLabel by lazy { Ui.label(context, "Lately") }
+    private var group: LinearLayout? = null
+    private val rowsBy = HashMap<String, View>()
+    private var shownKeys = emptyList<String>()
+    private var goGroup: LinearLayout? = null
+    private val goTitle by lazy { Ui.text(context, "", 16f) }
+    private val goSub by lazy { Ui.text(context, "", 13f, Fonts.body, Retro.DIM) }
+    private val goGlyph by lazy { GlyphView(context, Glyphs.G.SEARCH, Retro.MUSTARD) }
+    private var goQ = ""
+
+    /** The page you're on, made once (and before the screen rises, so it's there as it comes up). */
+    private fun pageCard(now: Tab): View = pageCard ?: Ui.vbox(context).also { card ->
+        card.background = Glass(22 * d, d)
+        card.setPadding((16 * d).toInt(), (12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt())
+        card.addView(Ui.text(context, now.name, 15f, Fonts.bodyMedium).apply { maxLines = 2 })
+        card.addView(Ui.text(context, now.url, 12.5f, Fonts.body, Retro.DIM).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, Ui.lp(top = (2 * d).toInt(), bottom = (10 * d).toInt()))
+        val acts = Ui.hbox(context)
+        acts.addView(Ui.button(context, "Copy", glyph = Glyphs.G.COPY) { browser.copy(now.url, "Link copied"); host.pop() }, LinearLayout.LayoutParams(0, (44 * d).toInt(), 1f).apply { rightMargin = (8 * d).toInt() })
+        acts.addView(Ui.button(context, "Share", glyph = Glyphs.G.SHARE) { host.pop(); browser.share(now.url, now.title) }, LinearLayout.LayoutParams(0, (44 * d).toInt(), 1f).apply { rightMargin = (8 * d).toInt() })
+        acts.addView(Ui.button(context, "Change", glyph = Glyphs.G.EDIT) { field.setText(now.url); field.setSelection(field.text.length); host.showKeyboard(field) }, LinearLayout.LayoutParams(0, (44 * d).toInt(), 1f))
+        card.addView(acts, Ui.lp())
+        pageCard = card
+    }
+
+    /** The row that searches for what's typed or goes to it, kept and told the new words as you type. */
+    private fun goRow(): LinearLayout = goGroup ?: run {
+        val r = Ui.hbox(context)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(0, (12 * d).toInt(), 0, (12 * d).toInt())
+        val col = Ui.vbox(context)
+        col.addView(goTitle)
+        col.addView(goSub, Ui.lp(top = (2 * d).toInt()))
+        r.addView(col, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = (16 * d).toInt() })
+        r.addView(goGlyph, LinearLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt()))
+        r.isClickable = true
+        r.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); go(goQ) }
+        SettingsUi.group(context, listOf(r)).also { goGroup = it }
+    }
+
+    /**
+     * The rows, best nearest the field (the list sits low, so the last one added is closest to the thumb). Kept
+     * between keystrokes: a row still matching stays and glides to its new place, a new one fades in, one no
+     * longer matching fades out where it was, and the search row's words change in place.
+     */
     private fun fill(q: String, favs: List<Favorite>, visits: List<Visit>, showingPage: Boolean) {
-        list.removeAllViews()
-        val engine = Engines.at(prefs.engine)
-        val rows = ArrayList<View>()
         val now = Tabs.now
-        if (showingPage && now != null) {
-            list.addView(Ui.label(context, "This page"), Ui.lp(bottom = (8 * d).toInt()))
-            val card = Ui.vbox(context)
-            card.background = Glass(22 * d, d)
-            card.setPadding((16 * d).toInt(), (12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt())
-            card.addView(Ui.text(context, now.name, 15f, Fonts.bodyMedium).apply { maxLines = 2 })
-            card.addView(Ui.text(context, now.url, 12.5f, Fonts.body, Retro.DIM).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, Ui.lp(top = (2 * d).toInt(), bottom = (10 * d).toInt()))
-            val acts = Ui.hbox(context)
-            acts.addView(Ui.button(context, "Copy", glyph = Glyphs.G.COPY) { browser.copy(now.url, "Link copied"); host.pop() }, LinearLayout.LayoutParams(0, (44 * d).toInt(), 1f).apply { rightMargin = (8 * d).toInt() })
-            acts.addView(Ui.button(context, "Share", glyph = Glyphs.G.SHARE) { host.pop(); browser.share(now.url, now.title) }, LinearLayout.LayoutParams(0, (44 * d).toInt(), 1f).apply { rightMargin = (8 * d).toInt() })
-            acts.addView(Ui.button(context, "Change", glyph = Glyphs.G.EDIT) { field.setText(now.url); field.setSelection(field.text.length); host.showKeyboard(field) }, LinearLayout.LayoutParams(0, (44 * d).toInt(), 1f))
-            card.addView(acts, Ui.lp())
-            list.addView(card, Ui.lp(bottom = (16 * d).toInt()))
-            rows.add(card)
-        }
-        if (visits.isNotEmpty() || favs.isNotEmpty()) {
-            if (q.isEmpty() || showingPage) list.addView(Ui.label(context, "Lately"), Ui.lp(bottom = (8 * d).toInt()))
-            val g = ArrayList<View>()
-            for (v in visits.reversed()) g.add(siteRow(v.url, Address.name(v.title, v.url), null))
-            for (f in favs.reversed()) g.add(siteRow(f.url, f.title, f.icon, star = true))
-            list.addView(SettingsUi.group(context, g), Ui.lp(bottom = (10 * d).toInt()))
-            rows.addAll(g)
-        }
-        if (q.isNotEmpty() && !showingPage) {
-            val url = Address.resolve(q, engine)
-            val isSearch = url == null || url.startsWith(engine.search("").substringBefore("?"))
-            val top = Ui.row(context, if (isSearch) "Search ${engine.name} for “$q”" else "Go to ${Address.host(url).ifEmpty { q }}",
-                if (isSearch) null else url, GlyphView(context, if (isSearch) Glyphs.G.SEARCH else Glyphs.G.OPEN, Retro.MUSTARD).apply {
-                    layoutParams = LinearLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt())
-                }) { go(q) }
-            list.addView(SettingsUi.group(context, listOf(top)), Ui.lp())
-            rows.add(top)
+        val engine = Engines.at(prefs.engine)
+        // Rows wanted, top to bottom.
+        val want = ArrayList<Pair<String, () -> View>>()
+        for (v in visits.reversed()) want.add("v ${v.url}" to { siteRow(v.url, Address.name(v.title, v.url), null) })
+        for (f in favs.reversed()) want.add("f ${f.url}" to { siteRow(f.url, f.title, f.icon, star = true) })
+        val keys = want.map { it.first }
+        val moving = ArrayList<View>()
+        for (i in 0 until list.childCount) moving.add(list.getChildAt(i))
+        group?.let { g -> for (i in 0 until g.childCount) moving.add(g.getChildAt(i)) }
+        Motion.flip(moving) {
+            val g = group
+            // Rows that no longer match fade out where they were.
+            if (g != null) for (k in shownKeys) if (k !in keys) rowsBy.remove(k)?.let { r -> Motion.fadeAway(g, r) }
+            val fresh = ArrayList<View>()
+            val parts = ArrayList<View>()
+            if (showingPage && now != null) {
+                parts.add(pageLabel ?: Ui.label(context, "This page").also { pageLabel = it })
+                parts.add(pageCard(now))
+            }
+            if (want.isNotEmpty()) {
+                if (q.isEmpty() || showingPage) parts.add(latelyLabel)
+                val grp = g ?: Ui.vbox(context).also {
+                    it.background = Glass(22 * d, d)
+                    it.setPadding((18 * d).toInt(), (2 * d).toInt(), (14 * d).toInt(), (2 * d).toInt())
+                    group = it
+                }
+                grp.removeAllViews()
+                for ((i, w) in want.withIndex()) {
+                    if (i > 0) grp.addView(View(context).apply { setBackgroundColor(Retro.withAlpha(Retro.INK, 0.08f)) }, Ui.lp(h = d.toInt().coerceAtLeast(1)))
+                    val r = rowsBy[w.first] ?: w.second().also { rowsBy[w.first] = it; fresh.add(it) }
+                    (r.parent as? android.view.ViewGroup)?.removeView(r)
+                    if (r is LinearLayout && r.minimumHeight == 0) r.minimumHeight = (58 * d).toInt()
+                    grp.addView(r, Ui.lp())
+                }
+                parts.add(grp)
+            }
+            if (q.isNotEmpty() && !showingPage) {
+                val url = Address.resolve(q, engine)
+                val isSearch = url == null || url.startsWith(engine.search("").substringBefore("?"))
+                goQ = q
+                goTitle.text = if (isSearch) "Search ${engine.name} for “$q”" else "Go to ${Address.host(url).ifEmpty { q }}"
+                goSub.text = if (isSearch) "" else url
+                goSub.visibility = if (isSearch) View.GONE else View.VISIBLE
+                goGlyph.g = if (isSearch) Glyphs.G.SEARCH else Glyphs.G.OPEN
+                parts.add(goRow())
+            }
+            // The list put together again from kept parts (only what's new is made).
+            val was = HashSet<View>()
+            for (i in 0 until list.childCount) was.add(list.getChildAt(i))
+            list.removeAllViews()
+            for ((i, p) in parts.withIndex()) {
+                (p.parent as? android.view.ViewGroup)?.removeView(p)
+                val gap = when {
+                    p === pageLabel || p === latelyLabel -> 8
+                    p === pageCard -> 16
+                    p === group -> if (i < parts.size - 1) 10 else 0
+                    else -> 0
+                }
+                list.addView(p, Ui.lp(bottom = (gap * d).toInt()))
+                if (p !in was) fresh.add(p)
+            }
+            for (v in fresh) if (isShown) { v.visibility = View.INVISIBLE; Motion.show(v, true, lift = 6f) }
+            shownKeys = keys
         }
         page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
     }

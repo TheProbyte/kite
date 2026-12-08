@@ -135,7 +135,9 @@ object SettingsUi {
 }
 
 /** A line drawing from [Glyphs], in one colour, for a Settings tile. */
-class GlyphView(ctx: Context, private val g: Glyphs.G, color: Int) : View(ctx) {
+class GlyphView(ctx: Context, g: Glyphs.G, color: Int) : View(ctx) {
+    var g: Glyphs.G = g
+        set(v) { if (field != v) { field = v; invalidate() } }
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
         strokeWidth = 1.8f * resources.displayMetrics.density
