@@ -708,6 +708,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val n = footNode ?: android.graphics.RenderNode("foot").also { footNode = it }
         n.setPosition(0, 0, width, height)
         val c = n.beginRecording()
+        // With room for its bar, the strip under the page in its colour goes with the page too: left behind, it dropped
+        // out the moment the page began to shrink.
+        if (roomNow && roomPaint.color != 0) c.drawRect(0f, stage.bottom + stage.translationY, width.toFloat(), height.toFloat(), roomPaint)
         // The fade at the foot of the page, under a dock that's up too, so it's there as the page lands (never popping in).
         if (dockShown && line.visibility == View.VISIBLE && line.width > 0) {
             c.save()
