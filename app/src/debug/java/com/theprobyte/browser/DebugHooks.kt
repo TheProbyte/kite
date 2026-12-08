@@ -21,13 +21,6 @@ object DebugHooks {
         if (shot == "first") { Tabs.useDemo(listOf(Tabs.make()), 0); browser(a); return }
         Store.useDemo()
         Sites.demo = true
-        Folders.useDemo(listOf(
-            Folder("Trip to the coast", arrayListOf(
-                Kept("https://tidepool.example/tides", "Tides this week · Tidepool"),
-                Kept("https://trailbook.example/cliff-walk", "Cliff walk · Trailbook"),
-                Kept("https://kettleandcrumb.example/picnic", "A picnic loaf · Kettle & Crumb", "Picnic loaf"))),
-            Folder("Gifts", arrayListOf(Kept("https://inkwell.example/notebooks", "Notebooks that lie flat · Inkwell"))),
-        ))
         KiteApp.prefs(a).blockedAll = 1284L
         go(a, shot)
     }
@@ -117,8 +110,24 @@ object DebugHooks {
                 val b = browser(a)
                 b.postDelayed({ b.demoTabs() }, 2500)
             }
-            "folders" -> { tabs(1); val b = browser(a); a.push(FoldersScreen(a, b), slide = false) }
-            "folder" -> { tabs(1); val b = browser(a); a.push(FoldersScreen(a, b, Folders.all[0]), slide = false) }
+            "groups", "group" -> {
+                tabs(1)
+                val trip = Group("Trip to the coast", 0)
+                val gifts = Group("", 4)
+                val more = listOf(
+                    Tabs.make("https://tidepool.example/tides", "Tides this week · Tidepool").apply { group = trip },
+                    Tabs.make("https://trailbook.example/cliff-walk", "Cliff walk · Trailbook").apply { group = trip },
+                    Tabs.make("https://kettleandcrumb.example/picnic", "A picnic loaf · Kettle & Crumb").apply { group = trip },
+                    Tabs.make("https://mapleradio.example/live", "Maple Radio, live").apply { group = trip },
+                    Tabs.make("https://quietbank.example/", "Quiet Bank").apply { group = trip },
+                    Tabs.make("https://inkwell.example/notebooks", "Notebooks that lie flat · Inkwell").apply { group = gifts },
+                    Tabs.make("https://inkwell.example/pens", "Fountain pens · Inkwell").apply { group = gifts },
+                )
+                Tabs.all.addAll(0, more)
+                Tabs.current += more.size
+                val b = browser(a)
+                b.postDelayed({ b.demoTabs { it.demoGroups(open = shot == "group") } }, 2500)
+            }
             "tidy_up" -> {
                 tabs(1)
                 Tabs.all.addAll(0, listOf(

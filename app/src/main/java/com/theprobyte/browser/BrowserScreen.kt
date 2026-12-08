@@ -107,7 +107,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         Trackers.load(context)
         Store.start(context)
         Tabs.restore(context)
-        Folders.load(context)
+        // Folders of pages kept for later are gone (groups took their place): their file goes too.
+        Tabs.later { java.io.File(context.filesDir, "folders.json").delete() }
         // Kite closed while private tabs were open: what only they went to is forgotten now.
         if (prefs.privateSites.isNotEmpty()) Private.forgetAll(context)
         background = Backdrop()
@@ -747,31 +748,26 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     /** A new tab, after the one showing; [url] empty for the new tab page. */
-    fun newTab(url: String = "", opener: Long = 0L, select: Boolean = true, isPrivate: Boolean = Tabs.byId(opener)?.isPrivate == true): Tab {
+    fun newTab(url: String = "", opener: Long = 0L, select: Boolean = true, isPrivate: Boolean = Tabs.byId(opener)?.isPrivate == true,
+               group: Group? = null): Tab {
         val t = Tabs.make(url)
         t.opener = opener
         t.isPrivate = isPrivate
-        val at = (Tabs.current + 1).coerceAtMost(Tabs.all.size)
+        // A link opened from a tab in a group joins it; any other new tab goes after the group, never into its middle.
+        t.group = group ?: Tabs.byId(opener)?.group?.takeIf { Tabs.byId(opener)?.isPrivate == isPrivate }
+        val at = if (group != null) Tabs.all.indexOfLast { it.group === group }.let { if (it >= 0) it + 1 else afterGroup(t) } else afterGroup(t)
         Tabs.all.add(at, t)
         if (select) { Tabs.current = at; show(t, from = 1) } else { sayTab(); Tabs.save(context) }
         return t
     }
 
-    /** Pages kept in a folder, as tabs after this one: the first shown, the rest not loaded until you go to them. */
-    fun openKept(pages: List<Kept>) {
-        if (pages.isEmpty()) return
-        thumbNow()
-        var at = (Tabs.current + 1).coerceAtMost(Tabs.all.size)
-        val first = at
-        val now = System.currentTimeMillis()
-        for (k in pages) {
-            val t = Tabs.make(k.url, k.title)
-            t.label = k.label
-            t.seenAt = now
-            Tabs.all.add(at++, t)
-        }
-        Tabs.current = first
-        show(Tabs.all[first], from = 1)
+    /** Where a new tab [t] goes: after the one showing, or after the whole of its group if [t] isn't in it. */
+    private fun afterGroup(t: Tab): Int {
+        val at = (Tabs.current + 1).coerceAtMost(Tabs.all.size)
+        val g = Tabs.now?.group ?: return at
+        if (t.group === g) return at
+        val last = Tabs.all.indexOfLast { it.group === g }
+        return if (last >= 0) last + 1 else at
     }
 
     fun select(i: Int, from: Int = 0) {
@@ -993,6 +989,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         t.opener = from.id
         t.isPrivate = from.isPrivate
         t.url = "about:blank"
+        t.group = from.group
         // A window a page opens must not have been anywhere yet: the page sends it where it goes.
         val w = makeWeb(t, loadNow = false)
         val at = (Tabs.indexOf(from.id) + 1).coerceIn(0, Tabs.all.size)
@@ -1467,7 +1464,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private fun forgetEverything() {
         Buzz.buzz(this, Buzz.Kind.CONFIRM)
         Shots.forgetAll(context)
-        Folders.forget(context)
         CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
         android.webkit.WebStorage.getInstance().deleteAllData()
         Store.clearHistory(context, 0L) { }

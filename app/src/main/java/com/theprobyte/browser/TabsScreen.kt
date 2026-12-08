@@ -83,6 +83,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private val menuAt = View(context)
     private val spotGrid = IntArray(2)
     private val spotMe = IntArray(2)
+    /** The group open in the grid (its tabs alone), or none; and how far the grid of everything was scrolled. */
+    private var inGroup: Group? = null
+    private var outerScroll = 0f
 
     init {
         // Nothing of its own behind it: until it has come in, the page under it shows through.
@@ -109,11 +112,13 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
         val bar = Ui.hbox(context)
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.addView(RoundButton(context, Glyphs.G.BACK) { if (gridK > 0f) toGrid(0f) else host.pop() }.apply { size = 48 })
+        bar.addView(RoundButton(context, Glyphs.G.BACK) { if (inGroup != null && gridK > 0f) closeGroup() else if (gridK > 0f) toGrid(0f) else host.pop() }.apply { size = 48 })
         bar.addView(address, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
         val plus = RoundButton(context, Glyphs.G.PLUS, filled = true) {
+            // Inside a group, the new tab is the group's.
+            val g = inGroup?.takeIf { gridK > 0f }
             host.pop()
-            browser.newTab(isPrivate = privateSide)
+            browser.newTab(isPrivate = privateSide, group = g)
         }.apply { size = 48; contentDescription = "New tab. Hold for a private one" }
         // Held: a new tab or a private one.
         Hold.attach(plus) { _, _ ->
@@ -130,8 +135,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             if (!privateSide) rows.add(MenuPop.Row("New private tab", Glyphs.G.EYE, color = Retro.TEAL) { host.pop(); browser.newTab(isPrivate = true) })
             if (!privateSide) rows.add(MenuPop.Row("Tidy up", Glyphs.G.SPARKLE) { host.push(TidyUpScreen(host, browser)) })
             if (Tabs.all.any { Tabs.old(it) }) rows.add(MenuPop.Row("Tidy last week's tabs", Glyphs.G.LAYERS) { tidy() })
-            Folders.load(context)
-            rows.add(MenuPop.Row("Folders", Glyphs.G.FOLDER, detail = Folders.all.size.takeIf { it > 0 }?.toString()) { host.push(FoldersScreen(host, browser)) })
             if (gridK < 0.5f) rows.add(MenuPop.Row("See them all at once", Glyphs.G.TABS) { toGrid(1f) })
             // The browser's own places, as from its menu (Settings comes back here).
             rows.add(MenuPop.Row("Favorites", Glyphs.G.STAR, gap = rows.isNotEmpty()) { host.push(ListsScreen(host, browser, ListsScreen.Kind.FAVORITES)) })
@@ -162,8 +165,14 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         grid.onOpen = { t, r -> open(t, r, grid) }
         grid.onClose = { t -> closeOne(t) }
         grid.onPile = { tidy() }
-        grid.onReorder = { order -> Tabs.reorder(order); Tabs.save(context); build(false, regrid = false) }
-        grid.onHold = { t, r -> cardMenu(t, r) }
+        grid.onReorder = { order ->
+            // A group's card moved carries all its tabs with it.
+            val all = if (inGroup != null) order else order.flatMap { t -> t.group?.members()?.filter { it.isPrivate == t.isPrivate } ?: listOf(t) }
+            Tabs.reorder(all); Tabs.save(context); build(false, regrid = false)
+        }
+        grid.onHold = { t, r -> val g = t.group; if (g != null && inGroup == null) groupMenu(g, r) else cardMenu(t, r) }
+        grid.onGroup = { g, r -> openGroup(g, r) }
+        grid.onJoin = { t, onto -> join(t, onto) }
         addView(menuAt, LayoutParams(1, 1))
         behind.set(Tabs.now?.thumb)
         build(true)
@@ -356,8 +365,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
     override fun backSettle() { if (gridK == 0f && opening == null) settle(1f) }
 
-    /** Back from the grid goes to the carousel first. */
+    /** Back from a group goes to every tab, and from the grid to the carousel. */
     override fun onBack(): Boolean {
+        if (inGroup != null && gridK > 0f && opening == null) { closeGroup(); return true }
         if (gridK > 0f && opening == null) { toGrid(0f); return true }
         return false
     }
@@ -368,6 +378,18 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
     /** Screenshots: the grid, [g] of the way out of the carousel. */
     fun demoGrid(g: Float) { postDelayed({ if (g >= 1f) toGrid(1f) else { gridBegin(); gridAt(g) } }, 900) }
+
+    /** Screenshots: every tab at once with its groups, and with [open] the first group opened. */
+    fun demoGroups(open: Boolean) {
+        postDelayed({
+            toGrid(1f)
+            if (open) postDelayed({
+                val g = Groups.all().firstOrNull() ?: return@postDelayed
+                val r = RectF()
+                if (grid.rectOfGroup(g, r)) openGroup(g, r)
+            }, 1200)
+        }, 900)
+    }
 
     /** Screenshots: the middle card pulled [k] of the way into its page. */
     fun demoPull(k: Float) {
@@ -400,7 +422,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         ride.getLocationInWindow(at); grid.getLocationInWindow(me)
         r.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat())
         grid.foot = (page.dock.top + page.dock.translationY - grid.top)
-        grid.set(ride.items, ride.center, ride.pileCount, true)
+        inGroup = null
+        grid.grouped = true
+        grid.onTitle = null
+        grid.titleTone = 0
+        val list = gridList()
+        grid.set(list, gridCenter(list), ride.pileCount, true)
         grid.anchor(r)
         grid.title = title.text.toString()
     }
@@ -413,14 +440,16 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val fx = (e.getX(0) + e.getX(1)) / 2f
         val fy = (e.getY(0) + e.getY(1)) / 2f
         grid.getLocationInWindow(at); getLocationInWindow(me)
-        val i = grid.indexAt(fx - (at[0] - me[0]), fy - (at[1] - me[1]))
+        val gi = grid.indexAt(fx - (at[0] - me[0]), fy - (at[1] - me[1]))
+        if (gi < 0) return
+        val i = ride.items.indexOf(gridList().getOrNull(gi))
         if (i < 0 || i == ride.center) return
         ride.jump(i)
         val r = RectF()
         ride.restRect(r)
         ride.getLocationInWindow(at); grid.getLocationInWindow(me)
         r.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat())
-        grid.refocus(i, r)
+        grid.refocus(gi, r)
         if (ride.hidden != null) ride.hidden = ride.items.getOrNull(i)
     }
 
@@ -541,20 +570,31 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             old.isNotEmpty() -> "${old.size} from last week folded away"
             else -> ""
         }
-        if (gridK > 0f && regrid) grid.set(items, ride.center, old.size, false)
-        if (gridK > 0f) grid.title = title.text.toString()
+        // A group whose tabs have all gone closes.
+        if (inGroup?.let { g -> items.none { it?.group === g } } == true) {
+            inGroup = null; grid.grouped = true; grid.onTitle = null; grid.titleTone = 0
+        }
+        if (gridK > 0f && regrid) { val list = gridList(); grid.set(list, gridCenter(list), old.size, false) }
+        if (gridK > 0f) grid.title = inGroup?.title() ?: title.text.toString()
         sayCenter()
         sayFoot()
         saySides()
     }
 
+    /** What the sides and the foot last showed: made again only when that changes, never on every close. */
+    private var sidesFor = ""
+    private var footFor = ""
+
     private fun saySides() {
-        sides.removeAllViews()
         address.set(Tabs.now)
         val priv = Tabs.all.count { it.isPrivate }
+        val pub = Tabs.all.count { !it.isPrivate }
+        val key = "$priv $pub $privateSide"
+        if (key == sidesFor) return
+        sidesFor = key
+        sides.removeAllViews()
         sides.visibility = if (priv == 0 && !privateSide) View.GONE else View.VISIBLE
         if (priv == 0 && !privateSide) return
-        val pub = Tabs.all.count { !it.isPrivate }
         val p = Ui.pills(context, listOf("Tabs $pub", "Private $priv"), if (privateSide) 1 else 0) { i ->
             privateSide = i == 1
             build(true)
@@ -585,25 +625,185 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             else -> {
                 name.text = t.name
                 val pos = items.subList(0, i + 1).count { it != null }
-                where.text = (if (t.blank) "" else Address.site(Address.host(t.url)) + " · ") + "$pos of $tabsShown"
+                where.text = (t.group?.let { it.title() + " · " } ?: "") + (if (t.blank) "" else Address.site(Address.host(t.url)) + " · ") + "$pos of $tabsShown"
             }
         }
     }
 
-    /** A card held in the grid and let go: rename it, keep it in a folder for later, or close it. */
-    private fun cardMenu(t: Tab, r: RectF) {
+    /** The grid's cards: inside a group its tabs; otherwise every tab, a group's as one card (its first tab stands for it). */
+    private fun gridList(): List<Tab?> {
+        val items = ride.items
+        inGroup?.let { g -> return items.filter { it != null && it.group === g } }
+        val out = ArrayList<Tab?>()
+        val seen = java.util.IdentityHashMap<Group, Boolean>()
+        for (t in items) {
+            val g = t?.group
+            if (g == null) out.add(t) else if (seen.put(g, true) == null) out.add(t)
+        }
+        return out
+    }
+
+    /** Which of [list] the carousel's middle card is (its group's card, if it's in one). */
+    private fun gridCenter(list: List<Tab?>): Int {
+        val t = ride.items.getOrNull(ride.center)
+        val i = list.indexOf(t)
+        if (i >= 0) return i
+        val g = t?.group
+        if (g != null) list.indexOfFirst { it?.group === g }.takeIf { it >= 0 }?.let { return it }
+        return (list.size - 1).coerceAtLeast(0)
+    }
+
+    /** A group's card tapped: its tabs grow out of it, alone in the grid; Back goes back to every tab. */
+    private fun openGroup(g: Group, r: RectF) {
+        if (inGroup != null) return
+        outerScroll = grid.scrolled
+        inGroup = g
+        grid.grouped = false
+        grid.onTitle = { renameGroup(g) }
+        grid.titleTone = g.tone
+        grid.title = g.title()
+        val list = gridList()
+        grid.set(list, gridCenter(list), 0, false, from = r)
+    }
+
+    /** Back from a group to every tab, the grid as it was. */
+    private fun closeGroup() {
+        inGroup = null
+        grid.grouped = true
+        grid.onTitle = null
+        grid.titleTone = 0
+        grid.title = title.text.toString()
+        val list = gridList()
+        grid.set(list, gridCenter(list), ride.pileCount, false, fresh = true, scrollAt = outerScroll)
+    }
+
+    /** [t] dropped onto [onto] in the grid: a group of the two, or [t] into [onto]'s group. The pill undoes it. */
+    private fun join(t: Tab, onto: Tab) {
+        val snap = Groups.Snap()
+        val had = onto.group
+        val g = Groups.join(t, onto)
+        Tabs.save(context)
+        Buzz.buzz(this, Buzz.Kind.CONFIRM)
+        build(false)
+        host.undo.show(if (had == null) "Grouped" else "Added to ${g.title()}") { snap.restore(); Tabs.save(context); build(false) }
+    }
+
+    /** Where [r], in the grid, is on this page: what a menu opens beside. */
+    private fun menuOver(r: RectF) {
         grid.getLocationInWindow(spotGrid); getLocationInWindow(spotMe)
         menuAt.layoutParams = LayoutParams(r.width().toInt(), r.height().toInt())
         menuAt.translationX = r.left + spotGrid[0] - spotMe[0]
         menuAt.translationY = r.top + spotGrid[1] - spotMe[1]
         menuAt.requestLayout()
+    }
+
+    /** A card held in the grid and let go: rename it, put it in a group or take it out of one, or close it. */
+    private fun cardMenu(t: Tab, r: RectF) {
+        menuOver(r)
         post {
             val rows = ArrayList<MenuPop.Row>()
             if (!t.blank) rows.add(MenuPop.Row("Rename", Glyphs.G.EDIT) { rename(t) })
-            if (!t.blank && !t.isPrivate) rows.add(MenuPop.Row("Keep in a folder", Glyphs.G.FOLDER) { folderMenu(t) })
+            if (t.group != null) rows.add(MenuPop.Row("Take out of the group", Glyphs.G.LABEL) { takeOut(t) })
+            else if (!t.blank) rows.add(MenuPop.Row("Add to a group", Glyphs.G.LABEL) { groupPick(t) })
             rows.add(MenuPop.Row("Close", Glyphs.G.CLOSE, color = Retro.BRICK, gap = rows.isNotEmpty()) { closeOne(t) })
-            val head = Facts.view(context, t.name, if (t.blank) null else Address.site(Address.host(t.url)), emptyList())
+            val head = Facts.view(context, t.name, if (t.blank) null else Address.site(Address.host(t.url)), emptyList(), t.group?.tone ?: Retro.MUSTARD)
             MenuPop(context, menuAt, rows, { host.note(it) }, beside = true, header = head).open(this)
+        }
+    }
+
+    /** A group's card held: open it, name it, its colour, ungroup, or close its tabs. */
+    private fun groupMenu(g: Group, r: RectF) {
+        menuOver(r)
+        post {
+            val n = g.members().size
+            val rows = ArrayList<MenuPop.Row>()
+            rows.add(MenuPop.Row("Open", Glyphs.G.TABS) { val q = RectF(); if (grid.rectOfGroup(g, q)) openGroup(g, q) })
+            rows.add(MenuPop.Row(if (g.name.isBlank()) "Name it" else "Rename", Glyphs.G.EDIT) { renameGroup(g) })
+            rows.add(MenuPop.Row("Colour", Glyphs.G.PALETTE, color = g.tone) { colourMenu(g) })
+            rows.add(MenuPop.Row("Ungroup", Glyphs.G.LAYERS, gap = true) { ungroup(g) })
+            rows.add(MenuPop.Row(if (n == 1) "Close its tab" else "Close its $n tabs", Glyphs.G.CLOSE, color = Retro.BRICK) { closeGroupTabs(g) })
+            val head = Facts.view(context, g.title(n), if (n == 1) "1 tab" else "$n tabs", emptyList(), g.tone)
+            MenuPop(context, menuAt, rows, { host.note(it) }, beside = true, header = head).open(this)
+        }
+    }
+
+    private fun colourMenu(g: Group) {
+        val rows = Groups.NAMES.indices.map { i ->
+            MenuPop.Row(Groups.NAMES[i], Glyphs.G.LABEL, color = Groups.COLORS[i]) { g.color = i; Tabs.save(context); build(false); grid.invalidate() }
+        }
+        post { MenuPop(context, menuAt, rows, { host.note(it) }, beside = true).open(this) }
+    }
+
+    private fun renameGroup(g: Group) {
+        NameSheet.ask(this, if (g.name.isBlank()) "Name the group" else "Rename the group", g.name, "Save") { name ->
+            g.name = name
+            Tabs.save(context)
+            build(false)
+            if (inGroup === g) grid.title = g.title()
+            grid.invalidate()
+            null
+        }
+    }
+
+    /** Which group [t] goes into: one there is (on this side), or a new one, named. */
+    private fun groupPick(t: Tab) {
+        val rows = ArrayList<MenuPop.Row>()
+        for (g in Groups.all()) {
+            val them = g.members()
+            if (them.firstOrNull()?.isPrivate != t.isPrivate) continue
+            rows.add(MenuPop.Row(g.title(them.size), Glyphs.G.LABEL, color = g.tone, detail = them.size.toString()) { join(t, them.last()) })
+        }
+        rows.add(MenuPop.Row("New group", Glyphs.G.PLUS, color = Retro.MUSTARD, gap = rows.isNotEmpty()) {
+            NameSheet.ask(this, "Name the group", Address.siteTitle(t.title, t.url), "Make it") { name ->
+                val snap = Groups.Snap()
+                t.group = Groups.make(name)
+                Tabs.save(context)
+                build(false)
+                host.undo.show("Grouped") { snap.restore(); Tabs.save(context); build(false) }
+                null
+            }
+        })
+        post { MenuPop(context, menuAt, rows, { host.note(it) }, beside = true).open(this) }
+    }
+
+    /** [t] out of its group, just after it, so the group's tabs stay side by side. */
+    private fun takeOut(t: Tab) {
+        val g = t.group ?: return
+        val snap = Groups.Snap()
+        val now = Tabs.now
+        t.group = null
+        val last = Tabs.all.indexOfLast { it.group === g }
+        if (last >= 0 && Tabs.all.indexOf(t) < last) {
+            Tabs.all.remove(t)
+            Tabs.all.add(Tabs.all.indexOfLast { it.group === g } + 1, t)
+        }
+        Tabs.current = Tabs.all.indexOf(now).coerceAtLeast(0)
+        Tabs.save(context)
+        Buzz.buzz(this, Buzz.Kind.TICK)
+        build(false)
+        host.undo.show("Taken out of ${g.title()}") { snap.restore(); Tabs.save(context); build(false) }
+    }
+
+    private fun ungroup(g: Group) {
+        val snap = Groups.Snap()
+        Groups.ungroup(g)
+        if (inGroup === g) closeGroup()
+        Tabs.save(context)
+        Buzz.buzz(this, Buzz.Kind.TICK)
+        build(false)
+        host.undo.show("Ungrouped") { snap.restore(); Tabs.save(context); build(false) }
+    }
+
+    /** Every tab of [g] closed together; the pill brings them all back, still a group. */
+    private fun closeGroupTabs(g: Group) {
+        val them = g.members()
+        Buzz.buzz(this, Buzz.Kind.TICK)
+        val backs = them.mapNotNull { browser.close(it, pill = false) }
+        if (playingTab in them) hidePlaying()
+        build(false)
+        host.undo.show(if (them.size == 1) "${g.title(1)} closed" else "${them.size} tabs closed") {
+            for (b in backs.asReversed()) b()
+            build(false)
         }
     }
 
@@ -614,31 +814,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             build(false)
             null
         }
-    }
-
-    /** Which folder [t] is kept in: one of yours, or a new one. */
-    private fun folderMenu(t: Tab) {
-        Folders.load(context)
-        val rows = ArrayList<MenuPop.Row>()
-        for (f in Folders.all) rows.add(MenuPop.Row(f.name, Glyphs.G.FOLDER, detail = f.pages.size.toString()) { keepIn(t, f) })
-        rows.add(MenuPop.Row("New folder", Glyphs.G.PLUS, color = Retro.MUSTARD, gap = rows.isNotEmpty()) {
-            NameSheet.ask(this, "New folder", Address.siteTitle(t.title, t.url), "Keep it there") { name ->
-                keepIn(t, Folders.called(name))
-                null
-            }
-        })
-        post { MenuPop(context, menuAt, rows, { host.note(it) }, beside = true).open(this) }
-    }
-
-    /** [t] put away in [f]: it closes, kept there unloaded; the pill brings it back as it was. */
-    private fun keepIn(t: Tab, f: Folder) {
-        val snap = Folders.snapshot()
-        Folders.keep(context, f, listOf(t))
-        val back = browser.close(t, pill = false)
-        if (playingTab === t) hidePlaying()
-        Buzz.buzz(this, Buzz.Kind.CONFIRM)
-        build(false)
-        host.undo.show("Kept in ${f.name}") { back?.invoke(); Folders.restore(context, snap); build(false) }
     }
 
     private fun closeOne(t: Tab) {
@@ -1571,37 +1746,98 @@ class CardArt(private val d: Float) {
     /** The picture a card shows: the page as it was last on screen, or kept from before (an old blurry one doesn't count). */
     fun pictureOf(t: Tab): Bitmap? = t.thumb ?: t.shot?.takeIf { it.width >= 150 }
 
-    fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float) {
+    /** [t]'s card at [r], [a] seen through (drawn faded itself, never through a layer of its own). */
+    fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float, a: Float = 1f) {
         clip.reset()
         clip.addRoundRect(r, radius, radius, Path.Direction.CW)
         c.save()
         c.clipPath(clip)
-        fill.color = Retro.SHEET
-        c.drawRect(r, fill)
         val b = pictureOf(t)
+        var covered = false
         if (b != null && !t.blank) {
             // Across the top, crop to fill (a card) easing into fitting the width (the page itself).
             val crop = max(r.width() / b.width, r.height() / b.height)
             val s = crop + (r.width() / b.width - crop) * fit
             val w = b.width * s
             dst.set(r.centerX() - w / 2, r.top, r.centerX() + w / 2, r.top + b.height * s)
+            covered = dst.left <= r.left + 0.5f && dst.right >= r.right - 0.5f && dst.bottom >= r.bottom - 0.5f
+        }
+        // Under a picture that covers it all, nothing (faded, it would show through).
+        if (!covered) { fill.color = Retro.withAlpha(Retro.SHEET, a); c.drawRect(r, fill) }
+        if (b != null && !t.blank) {
+            pic.alpha = (255 * a).toInt()
             c.drawBitmap(b, null, dst, pic)
         } else {
             val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
-            fill.color = Retro.withAlpha(tone, if (t.blank) 0.06f else 0.14f)
+            fill.color = Retro.withAlpha(tone, (if (t.blank) 0.06f else 0.14f) * a)
             c.drawRect(r, fill)
             val cy = r.centerY() - 12 * d
             if (t.blank) {
-                ink.color = Retro.withAlpha(Retro.INK, 0.4f)
+                ink.color = Retro.withAlpha(Retro.INK, 0.4f * a)
                 ink.strokeWidth = 0f
                 Glyphs.draw(c, Glyphs.G.SEARCH, r.centerX(), cy, min(30 * d, r.width() * 0.2f), ink)
                 small.textSize = 12.5f * d
+                small.color = Retro.withAlpha(Retro.DIM, a)
                 if (r.width() > 90 * d) c.drawText("New tab", r.centerX(), cy + 38 * d, small)
             } else {
-                paper(c, t, r, tone)
+                paper(c, t, r, tone, a)
             }
         }
         c.restore()
+    }
+
+    private val count = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textAlign = Paint.Align.CENTER }
+    private val cell = RectF()
+
+    /**
+     * A group as one card, as in Edge: its first tabs in a square of four (a fourth with more than 4 says how many
+     * more), on a wash of its colour, ringed in it.
+     */
+    fun group(c: Canvas, g: Group, tabs: List<Tab>, r: RectF, radius: Float, a: Float = 1f) {
+        val tone = g.tone
+        fill.color = Retro.withAlpha(Retro.SHEET, a)
+        c.drawRoundRect(r, radius, radius, fill)
+        fill.color = Retro.withAlpha(tone, 0.13f * a)
+        c.drawRoundRect(r, radius, radius, fill)
+        val pad = r.width() * 0.055f
+        val gap = r.width() * 0.04f
+        val w = (r.width() - 2 * pad - gap) / 2
+        val h = (r.height() - 2 * pad - gap) / 2
+        val cr = radius * 0.55f
+        val more = tabs.size > 4
+        for (k in 0 until 4) {
+            val x = r.left + pad + (k % 2) * (w + gap)
+            val y = r.top + pad + (k / 2) * (h + gap)
+            cell.set(x, y, x + w, y + h)
+            when {
+                k == 3 && more -> {
+                    fill.color = Retro.withAlpha(Retro.CHIP, a)
+                    c.drawRoundRect(cell, cr, cr, fill)
+                    count.textSize = w * 0.3f
+                    count.color = Retro.withAlpha(Retro.INK, a)
+                    c.drawText("+${tabs.size - 3}", cell.centerX(), cell.centerY() + count.textSize * 0.36f, count)
+                }
+                k < tabs.size -> {
+                    draw(c, tabs[k], cell, cr, 0f, a)
+                    rimP.color = Retro.withAlpha(Retro.INK, 0.1f * a); rimP.strokeWidth = d
+                    c.drawRoundRect(cell, cr, cr, rimP)
+                }
+                else -> {
+                    fill.color = Retro.withAlpha(Retro.INK, 0.04f * a)
+                    c.drawRoundRect(cell, cr, cr, fill)
+                }
+            }
+        }
+        ringOf(c, tone, r, radius, a)
+    }
+
+    /** A ring in a group's colour round a card. */
+    private fun ringOf(c: Canvas, tone: Int, r: RectF, radius: Float, a: Float) {
+        rimP.color = Retro.withAlpha(tone, 0.3f * a); rimP.strokeWidth = 4.5f * d
+        c.drawRoundRect(r, radius, radius, rimP)
+        rimP.color = Retro.withAlpha(tone, a); rimP.strokeWidth = 2.2f * d
+        bar.set(r); bar.inset(1.1f * d, 1.1f * d)
+        c.drawRoundRect(bar, radius - d, radius - d, rimP)
     }
 
     // A tab not loaded since a restart, with no picture kept: a page printed in words, never letters that read
@@ -1637,9 +1873,10 @@ class CardArt(private val d: Float) {
         return Laid(key, site, title).also { laid[t] = it }
     }
 
-    private fun paper(c: Canvas, t: Tab, r: RectF, tone: Int) {
+    private fun paper(c: Canvas, t: Tab, r: RectF, tone: Int, a: Float) {
         m.setScale(1f, r.height() * 0.45f); m.postTranslate(0f, r.top)
         shine.shader.setLocalMatrix(m)
+        shine.alpha = (255 * a).toInt()
         c.drawRect(r, shine)
         val icon = t.icon?.takeIf { it.width >= 16 }
         val l = laidOut(t, icon != null)
@@ -1651,19 +1888,22 @@ class CardArt(private val d: Float) {
         var x = pad
         if (icon != null) {
             tile.set(pad, pad, pad + 18 * d, pad + 18 * d)
+            // The little mark alone goes through a layer to fade (it's small).
+            val save = if (a < 1f) c.saveLayerAlpha(tile, (255 * a).toInt()) else -1
             mark.draw(c, tile, 5 * d, icon, t.url, t.title)
+            if (save >= 0) c.restoreToCount(save)
             x += 26 * d
         }
-        label.color = Retro.blend(tone, Retro.INK, 0.35f)
+        label.color = Retro.withAlpha(Retro.blend(tone, Retro.INK, 0.35f), a)
         c.drawText(l.label, 0, l.label.length, x, pad + 13 * d, label)
         val top = pad + 18 * d + 14 * d
         c.save()
         c.translate(pad, top)
-        head.color = Retro.INK
+        head.color = Retro.withAlpha(Retro.INK, a)
         l.title.draw(c)
         c.restore()
         // The page's words, as soft bars, as far down as the card goes.
-        lineP.color = Retro.withAlpha(Retro.INK, 0.075f)
+        lineP.color = Retro.withAlpha(Retro.INK, 0.075f * a)
         val end = r.height() / k - pad
         var y = top + l.title.height + 18 * d
         var i = 0
@@ -1703,28 +1943,32 @@ class CardArt(private val d: Float) {
     }
 
     /** A card's edge: frosted glass (a sheen over the top, light caught along its edge), a plain line, or its site's colour. */
-    fun rim(c: Canvas, t: Tab, r: RectF, radius: Float) {
+    fun rim(c: Canvas, t: Tab, r: RectF, radius: Float, a: Float = 1f) {
+        // A tab in a group wears its colour, whatever the style.
+        t.group?.let { ringOf(c, it.tone, r, radius, a); return }
         when (style) {
             SHARP -> {
-                rimP.color = Retro.withAlpha(Retro.INK, 0.12f); rimP.strokeWidth = d
+                rimP.color = Retro.withAlpha(Retro.INK, 0.12f * a); rimP.strokeWidth = d
                 c.drawRoundRect(r, radius, radius, rimP)
             }
             TINTED -> {
                 val tone = toneOf(t)
-                rimP.color = Retro.withAlpha(tone, 0.28f); rimP.strokeWidth = 4 * d
+                rimP.color = Retro.withAlpha(tone, 0.28f * a); rimP.strokeWidth = 4 * d
                 c.drawRoundRect(r, radius, radius, rimP)
-                rimP.color = Retro.withAlpha(tone, 0.95f); rimP.strokeWidth = 2 * d
+                rimP.color = Retro.withAlpha(tone, 0.95f * a); rimP.strokeWidth = 2 * d
                 bar.set(r); bar.inset(d, d)
                 c.drawRoundRect(bar, radius - d, radius - d, rimP)
             }
             else -> {
                 mm.setScale(1f, r.height() * 0.42f); mm.postTranslate(0f, r.top)
                 sheen.shader.setLocalMatrix(mm)
+                sheen.alpha = (255 * a).toInt()
                 c.drawRoundRect(r, radius, radius, sheen)
-                rimP.color = Retro.withAlpha(Retro.INK, 0.08f); rimP.strokeWidth = d
+                rimP.color = Retro.withAlpha(Retro.INK, 0.08f * a); rimP.strokeWidth = d
                 c.drawRoundRect(r, radius, radius, rimP)
                 mm.setScale(1f, r.height() * 0.5f); mm.postTranslate(0f, r.top)
                 glint.shader.setLocalMatrix(mm)
+                glint.alpha = (255 * a).toInt()
                 bar.set(r); bar.inset(0.65f * d, 0.65f * d)
                 c.drawRoundRect(bar, radius, radius, glint)
             }

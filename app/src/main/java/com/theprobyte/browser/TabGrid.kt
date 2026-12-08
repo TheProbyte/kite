@@ -26,7 +26,9 @@ import kotlin.math.min
  * as if zooming out from the middle card ([g]: 0, still the carousel's card where it was; 1, the grid), the newest
  * nearest the thumb. Scroll it, tap a card to go to it, swipe one sideways to close it (the pill brings it back);
  * the cards after it slide up into its place. Hold a card and it lifts: drag it to put it somewhere else (the rest
- * make room as it goes, and the page scrolls at the ends), or let go where it is for its menu.
+ * make room as it goes, and the page scrolls at the ends), or let go where it is for its menu. Drop a tab onto the
+ * middle of another, as in Edge, and they become a group ([Group]): one card, its tabs in a square of four; a tab
+ * dropped onto a group's card joins it. Tap a group to open it: its tabs alone ([grouped] off), the same way.
  */
 @SuppressLint("ViewConstructor")
 class TabGrid(ctx: Context) : View(ctx) {
@@ -38,6 +40,16 @@ class TabGrid(ctx: Context) : View(ctx) {
     var onReorder: (List<Tab>) -> Unit = {}
     /** A card held and let go without moving: its menu, by the card at the rect given. */
     var onHold: (Tab, RectF) -> Unit = { _, _ -> }
+    /** A group's card tapped (it's at the rect given). */
+    var onGroup: (Group, RectF) -> Unit = { _, _ -> }
+    /** A tab dropped onto another (or onto a group's card). */
+    var onJoin: (Tab, Tab) -> Unit = { _, _ -> }
+    /** The title tapped (inside a group: to rename it), or null when the title is only words. */
+    var onTitle: (() -> Unit)? = null
+    /** Tabs in a group show as their group's card (the grid of everything); off inside a group. */
+    var grouped = true
+    /** The title's colour (a group's, inside it), or 0 for the usual. */
+    var titleTone = 0
     /** How far out it has zoomed: 0, the carousel's middle card; 1, the grid. */
     var g = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -51,6 +63,13 @@ class TabGrid(ctx: Context) : View(ctx) {
     var title = ""
 
     private var items: MutableList<Tab?> = ArrayList()
+    /** Each group's tabs, for its card (worked out once per list, never per frame). */
+    private val groupTabs = IdentityHashMap<Group, List<Tab>>()
+    /** Cards new to the list, fading in as the rest glide. */
+    private val appearing = IdentityHashMap<Any, Boolean>()
+
+    /** Whether item [t] is drawn as its group's card. */
+    private fun asGroup(t: Tab?) = grouped && t?.group != null
     private var names = ArrayList<CharSequence>()
     private var pileCount = 0
     private var center = 0
@@ -122,29 +141,57 @@ class TabGrid(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    fun set(list: List<Tab?>, at: Int, pile: Int, first: Boolean) {
+    /**
+     * The cards to show. With [from] (a group's card opening, in this view), every new card grows out of there;
+     * otherwise cards already shown glide to their new places and new ones fade in.
+     */
+    fun set(list: List<Tab?>, at: Int, pile: Int, first: Boolean, from: RectF? = null, fresh: Boolean = false, scrollAt: Float = -1f) {
+        appearing.clear()
         if (width == 0) dirty = true else if (!dirty && !first && Motion.on) {
             // Where each card is now, so after a close the rest glide to their new places.
+            val was = IdentityHashMap<Any, RectF>()
+            for (i in items.indices) { val r = RectF(); rectOf(i, r); r.offset(0f, scroll); was[items[i] ?: PILE] = r }
             glideFrom.clear()
-            for (i in items.indices) { val r = RectF(); slot(i, r); glideFrom[items[i] ?: PILE] = r }
+            for (t in list) {
+                val k: Any = t ?: PILE
+                val r = was[k]
+                if (r != null && !fresh) glideFrom[k] = r
+                else appearing[k] = true
+            }
             glide.snap(0f); glide.to(1f)
         }
         items = ArrayList(list)
         center = at.coerceIn(0, max(0, list.size - 1))
         pileCount = pile
-        names.clear()
-        for (t in list) names.add(t?.name ?: "Last week's tabs")
-        namesFor = -1f
+        groupTabs.clear()
+        if (grouped) for (t in list) t?.group?.let { g -> if (g !in groupTabs) groupTabs[g] = g.members() }
+        nameItems()
         swipeTab = null; swipe.snap(0f)
         if (width > 0) {
             layout()
+            if (from != null) {
+                // A group opening: its tabs, the newest nearest the thumb, grow out of its card.
+                scroll = maxScroll
+                if (Motion.on) for (t in list) glideFrom[t ?: PILE] = RectF(from).apply { offset(0f, scroll) }
+            }
             if (first) {
                 val r = RectF(); slot(center, r)
                 scroll = (r.bottom + nameH - (topInset + room)).coerceIn(0f, maxScroll)
-            } else scroll = scroll.coerceIn(0f, maxScroll)
+            } else scroll = (if (scrollAt >= 0f) scrollAt else scroll).coerceIn(0f, maxScroll)
         }
-        contentDescription = "Every tab. Tap one to go to it, swipe one sideways to close it"
+        contentDescription = if (grouped) "Every tab. Tap one to go to it, swipe one sideways to close it, drop one onto another to group them"
+            else "The group's tabs. Tap one to go to it, swipe one sideways to close it"
         postInvalidateOnAnimation()
+    }
+
+    private fun nameItems() {
+        names.clear()
+        for (t in items) names.add(when {
+            t == null -> "Last week's tabs"
+            asGroup(t) -> t.group!!.let { g -> g.title(groupTabs[g]?.size ?: 1) }
+            else -> t.name
+        })
+        namesFor = -1f
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { dirty = true }
@@ -155,6 +202,8 @@ class TabGrid(ctx: Context) : View(ctx) {
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d; color = Retro.withAlpha(Retro.INK, 0.12f) }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d; color = Retro.MUSTARD }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val joinRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * d; color = Retro.INK }
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textSize = 13.5f * d; color = Retro.INK }
     private val head = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textSize = 28f * d; color = Retro.INK }
@@ -186,7 +235,9 @@ class TabGrid(ctx: Context) : View(ctx) {
             scroll = scroll.coerceIn(0f, maxScroll)
         }
         val dt = clock.dt()
-        var moving = glide.step(dt, clock.nowMs) or swipe.step(dt, clock.nowMs) or back.step(dt, clock.nowMs) or lift.step(dt, clock.nowMs)
+        var moving = glide.step(dt, clock.nowMs) or swipe.step(dt, clock.nowMs) or back.step(dt, clock.nowMs) or lift.step(dt, clock.nowMs) or
+            joinK.step(dt, clock.nowMs) or sink.step(dt, clock.nowMs)
+        if (sinkTab != null && sink.value >= 0.999f) sinkTab = null
         if (dragTab != null && edgeV != 0f) {
             // Held near the top or the foot: the page scrolls on under the card.
             val was = scroll
@@ -206,7 +257,7 @@ class TabGrid(ctx: Context) : View(ctx) {
         if (namesFor != cw) {
             namesFor = cw
             cut.clear()
-            for (n in names) cut.add(TextUtils.ellipsize(n, label, cw - 4 * d, TextUtils.TruncateAt.END))
+            for ((i, n) in names.withIndex()) cut.add(TextUtils.ellipsize(n, label, cw - (if (asGroup(items.getOrNull(i))) 18 else 4) * d, TextUtils.TruncateAt.END))
         }
         val faded = maxScroll > 0f
         val save = if (faded) c.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null) else -1
@@ -216,6 +267,7 @@ class TabGrid(ctx: Context) : View(ctx) {
         val gk = g
         val others = step(0.1f, 0.75f, gk)
         if (others > 0f && title.isNotEmpty()) {
+            head.color = if (titleTone != 0) titleTone else Retro.INK
             head.alpha = (255 * others).toInt()
             c.drawText(title, side + 6 * d, top0 + 36 * d - scroll, head)
         }
@@ -237,23 +289,60 @@ class TabGrid(ctx: Context) : View(ctx) {
                 r.offset(swipe.value, 0f)
                 a *= (1f - abs(swipe.value) / (width * 0.75f)).coerceIn(0f, 1f)
             }
+            // New to the list: it fades in (growing a little) as the rest glide.
+            if (appearing.containsKey(t ?: PILE) && glide.value < 1f) {
+                val k = glide.value.coerceIn(0f, 1f)
+                a *= k
+                val sc = 0.94f + 0.06f * k
+                val cx = r.centerX(); val cy = r.centerY()
+                r.set(cx - r.width() / 2 * sc, cy - r.height() / 2 * sc, cx + r.width() / 2 * sc, cy + r.height() / 2 * sc)
+            }
+            // The card a held tab is over, ready to take it: it swells a little.
+            if (t != null && t === joinOn && joinK.value > 0f) {
+                val sc = 1f + 0.05f * joinK.value
+                val cx = r.centerX(); val cy = r.centerY()
+                r.set(cx - r.width() / 2 * sc, cy - r.height() / 2 * sc, cx + r.width() / 2 * sc, cy + r.height() / 2 * sc)
+            }
             if (a <= 0.01f) continue
             card(c, t, r, a)
-            // Its name under it, one line.
-            if (gk > 0.5f) {
-                label.alpha = (255 * a * step(0.5f, 1f, gk)).toInt()
-                val n = cut.getOrNull(i) ?: continue
-                c.drawText(n, 0, n.length, r.left + 4 * d, r.bottom + 19 * d, label)
+            if (t != null && t === joinOn && joinK.value > 0.01f) {
+                joinRing.alpha = (255 * joinK.value.coerceIn(0f, 1f) * a).toInt()
+                c.drawRoundRect(r, 16 * d, 16 * d, joinRing)
             }
+            // Its name under it, one line (a group's after a dot of its colour).
+            if (gk > 0.5f) {
+                val la = a * step(0.5f, 1f, gk)
+                val n = cut.getOrNull(i) ?: continue
+                var x = r.left + 4 * d
+                if (asGroup(t)) {
+                    dot.color = Retro.withAlpha(t!!.group!!.tone, la)
+                    c.drawCircle(x + 5 * d, r.bottom + 14.5f * d, 5 * d, dot)
+                    x += 16 * d
+                }
+                label.alpha = (255 * la).toInt()
+                c.drawText(n, 0, n.length, x, r.bottom + 19 * d, label)
+            }
+        }
+        sinkTab?.let { t ->
+            // Dropped onto another: it shrinks into that card and is gone into the group.
+            val k = sink.value.coerceIn(0f, 1f)
+            val target = items.indexOf(sinkInto)
+            if (target >= 0) { rectOf(target, fc) } else fc.set(sinkFrom)
+            val sc = 1f - 0.65f * k
+            val cx = sinkFrom.centerX() + (fc.centerX() - sinkFrom.centerX()) * k
+            val cy = sinkFrom.centerY() - scroll + (fc.centerY() - (sinkFrom.centerY() - scroll)) * k
+            r.set(cx - cw / 2 * sc, cy - ch / 2 * sc, cx + cw / 2 * sc, cy + ch / 2 * sc)
+            card(c, t, r, (1f - k * k).coerceIn(0f, 1f), plain = true)
         }
         dragTab?.let { t ->
             // The lifted card, over the rest, under the finger.
-            val k = 1f + 0.06f * lift.value
+            // Over a card that would take it, it draws in a little, as if about to drop in.
+            val k = 1f + 0.06f * lift.value - 0.12f * joinK.value
             val l = dragX - grabX; val tp = dragY - grabY
             r.set(l, tp, l + cw, tp + ch)
             c.save()
             c.scale(k, k, r.centerX(), r.centerY())
-            card(c, t, r, 1f)
+            card(c, t, r, 1f - 0.12f * joinK.value)
             c.restore()
         }
         if (faded) {
@@ -265,10 +354,15 @@ class TabGrid(ctx: Context) : View(ctx) {
         if (moving) postInvalidateOnAnimation() else clock.rest()
     }
 
-    private fun card(c: Canvas, t: Tab?, r: RectF, a: Float) {
+    private fun card(c: Canvas, t: Tab?, r: RectF, a: Float, plain: Boolean = false) {
         val radius = 16 * d
-        val save = if (a < 1f) c.saveLayerAlpha(r.left - 3 * d, r.top - 3 * d, r.right + 3 * d, r.bottom + 3 * d, (255 * a).toInt()) else -1
-        if (t == null) {
+        // Only the pile fades through a layer (its parts overlap); a card fades as it's drawn.
+        val save = if (a < 1f && t == null) c.saveLayerAlpha(r.left - 3 * d, r.top - 3 * d, r.right + 3 * d, r.bottom + 3 * d, (255 * a).toInt()) else -1
+        val g = t?.group
+        if (t != null && g != null && !plain && grouped) {
+            art.group(c, g, groupTabs[g] ?: listOf(t), r, radius, a)
+            if (Tabs.now?.group === g) { ring.alpha = (255 * a).toInt(); c.drawRoundRect(r, radius, radius, ring) }
+        } else if (t == null) {
             // Last week's tabs, folded: their count on glass.
             fill.color = Retro.SHEET
             c.drawRoundRect(r, radius, radius, fill)
@@ -279,11 +373,11 @@ class TabGrid(ctx: Context) : View(ctx) {
             c.drawText("$pileCount", r.centerX(), r.centerY() + 14 * d, big)
             c.drawText("last week", r.centerX(), r.centerY() + 34 * d, small)
         } else {
-            art.draw(c, t, r, radius, 0f)
-            art.rim(c, t, r, radius)
-            if (t === Tabs.now) c.drawRoundRect(r, radius, radius, ring)
+            art.draw(c, t, r, radius, 0f, a)
+            art.rim(c, t, r, radius, a)
+            if (t === Tabs.now) { ring.alpha = (255 * a).toInt(); c.drawRoundRect(r, radius, radius, ring) }
             if (t.isPrivate) {
-                ink.color = Retro.TEAL
+                ink.color = Retro.withAlpha(Retro.TEAL, a)
                 Glyphs.draw(c, Glyphs.G.EYE, r.right - 16 * d, r.top + 16 * d, 14 * d, ink)
             }
         }
@@ -316,6 +410,17 @@ class TabGrid(ctx: Context) : View(ctx) {
     private var edgeV = 0f
     private val lift = Motion.settle(0f)
     private val holdRun = Runnable { startDrag() }
+    /** The card the held tab is over the middle of, ready to take it into a group, and how lit it is. */
+    private var joinOn: Tab? = null
+    private val joinK = Motion.settle(0f)
+    /** A tab dropped onto another, shrinking into it. */
+    private var sinkTab: Tab? = null
+    private var sinkInto: Tab? = null
+    private val sinkFrom = RectF()
+    private val sink = Motion.leave(1f)
+    /** A place the held card rests over for a moment before the others make room there. */
+    private var restTo = -1
+    private val restRun = Runnable { moveTo(restTo) }
 
     private fun startDrag() {
         val t = items.getOrNull(downOn) ?: return
@@ -339,22 +444,61 @@ class TabGrid(ctx: Context) : View(ctx) {
         glide.snap(0f); glide.to(1f)
     }
 
-    /** The lifted card over another's place: it takes that place, and the cards between move over. */
+    /** Whether the held tab may go into a group by being dropped on [onto]. */
+    private fun canJoin(t: Tab, onto: Tab?): Boolean =
+        grouped && onto != null && onto !== t && t.group == null && !onto.blank && !t.blank && onto.isPrivate == t.isPrivate
+
+    /**
+     * The held card moved: over the middle of another, that one lights to take it into a group; over the rest of
+     * a card (or one it can't join), once it rests there a moment, that card's place is its and the cards between
+     * move over.
+     */
     private fun dragOver() {
         val t = dragTab ?: return
-        val from = items.indexOf(t)
-        val y = dragY - grabY + ch / 2 + scroll - top0 - headH
+        var over: Tab? = null
+        var overAt = -1
+        for (i in items.indices) {
+            val x = items[i] ?: continue
+            if (x === t) continue
+            rectOf(i, r)
+            if (!r.contains(dragX, dragY)) continue
+            overAt = i
+            // The middle of it: a little in from every side.
+            val inX = r.width() * 0.2f; val inY = r.height() * 0.18f
+            if (dragX > r.left + inX && dragX < r.right - inX && dragY > r.top + inY && dragY < r.bottom - inY) over = x
+            break
+        }
+        val joins = over?.takeIf { canJoin(t, it) }
+        if (joins !== joinOn) {
+            joinOn = joins
+            joinK.to(if (joins != null) 1f else 0f)
+            if (joins != null) Buzz.buzz(this, Buzz.Kind.SOFT)
+            postInvalidateOnAnimation()
+        }
+        if (joins != null) { removeCallbacks(restRun); restTo = -1; return }
+        // The place under the finger.
+        val y = dragY + scroll - top0 - headH
+        if (y < 0f) return
         val row = (y / (ch + nameH + rowGap)).toInt()
         val col = if (dragX < side + cw + across / 2) 0 else 1
-        if (y < 0f) return
         val to = (row * 2 + col).coerceIn(0, items.size - 1)
-        if (to == from || items[to] == null) return
+        val from = items.indexOf(t)
+        if (to == from || items[to] == null) { removeCallbacks(restRun); restTo = -1; return }
+        if (!grouped || overAt < 0) { removeCallbacks(restRun); restTo = -1; moveTo(to); return }
+        // Over a card that could take it: it waits a moment, so passing over on the way to its middle moves nothing.
+        if (restTo != to) { restTo = to; removeCallbacks(restRun); postDelayed(restRun, REST_MS) }
+    }
+
+    /** The held card takes place [to], and the cards between move over. */
+    private fun moveTo(to: Int) {
+        val t = dragTab ?: return
+        val from = items.indexOf(t)
+        restTo = -1
+        if (to !in items.indices || to == from || items[to] == null) return
         keepWhereTheyAre()
         items.removeAt(from)
         items.add(to, t)
-        names.clear()
-        for (x in items) names.add(x?.name ?: "Last week's tabs")
-        namesFor = -1f
+        nameItems()
         dragged = true
         Buzz.buzz(this, Buzz.Kind.SOFT)
     }
@@ -362,6 +506,24 @@ class TabGrid(ctx: Context) : View(ctx) {
     private fun drop(up: Boolean) {
         val t = dragTab ?: return
         removeCallbacks(holdRun)
+        removeCallbacks(restRun); restTo = -1
+        val into = joinOn
+        if (up && into != null) {
+            // Into a group: it shrinks into the card it was dropped on.
+            joinOn = null
+            joinK.to(0f)
+            dragTab = null
+            edgeV = 0f
+            lift.snap(0f)
+            sinkTab = t; sinkInto = into
+            sinkFrom.set(dragX - grabX, dragY - grabY + scroll, dragX - grabX + cw, dragY - grabY + ch + scroll)
+            sink.snap(0f); sink.to(1f)
+            postInvalidateOnAnimation()
+            onJoin(t, into)
+            return
+        }
+        joinOn = null
+        joinK.to(0f)
         keepWhereTheyAre()
         // It settles into its place from under the finger.
         glideFrom[t] = RectF(dragX - grabX, dragY - grabY + scroll, dragX - grabX + cw, dragY - grabY + ch + scroll)
@@ -452,7 +614,16 @@ class TabGrid(ctx: Context) : View(ctx) {
                     else -> if (up && downOn >= 0 && hit(e.x, e.y) == downOn) {
                         Buzz.buzz(this, Buzz.Kind.TICK)
                         val t = items[downOn]
-                        if (t == null) onPile() else { rectOf(downOn, r); onOpen(t, RectF(r)) }
+                        rectOf(downOn, r)
+                        val g = t?.group
+                        when {
+                            t == null -> onPile()
+                            g != null && grouped -> onGroup(g, RectF(r))
+                            else -> onOpen(t, RectF(r))
+                        }
+                    } else if (up && downOn < 0 && onTitle != null && e.y > top0 - scroll && e.y < top0 + headH - scroll) {
+                        Buzz.buzz(this, Buzz.Kind.TICK)
+                        onTitle?.invoke()
                     }
                 }
                 mode = 0
@@ -461,8 +632,21 @@ class TabGrid(ctx: Context) : View(ctx) {
         return true
     }
 
+    /** How far it's scrolled, to come back to. */
+    val scrolled get() = scroll
+
+    /** Where group card [g] is now (in this view), for its tabs to grow out of. */
+    fun rectOfGroup(g: Group, out: RectF): Boolean {
+        val i = items.indexOfFirst { it?.group === g }
+        if (i < 0) return false
+        rectOf(i, out)
+        return true
+    }
+
     private companion object {
         /** The pile's place among the cards, for gliding. */
         val PILE = Any()
+        /** How long the held card rests over another's edge before that place is its. */
+        const val REST_MS = 170L
     }
 }
