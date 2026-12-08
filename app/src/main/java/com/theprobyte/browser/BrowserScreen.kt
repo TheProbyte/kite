@@ -313,6 +313,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dockRun?.cancel()
         dockSpring.snap(meltK, speed)
         dockSpring.to(to)
+        // The pill floating over it glides with it.
+        host.undo.follow()
         dockRun = Motion.run(dock, dockSpring, { k ->
             meltK = k; applyMelt(k)
             // Once it has faded away it takes no more touches, though the last of its melting is still settling.

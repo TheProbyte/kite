@@ -65,9 +65,9 @@ class UndoPill(ctx: Context) : TextView(ctx) {
         if (!drainHeld) postInvalidateDelayed(32L)
     }
 
-    /** The keyboard or gesture bar at the bottom: sit above it. */
+    /** The keyboard or gesture bar at the bottom: sit above it (frame by frame with the keyboard, so at once). */
     var bottomInset = 0
-        set(v) { field = v; reposition() }
+        set(v) { if (field != v) { field = v; place(glide = false) } }
     /** How tall the dock on screen is now: the pill floats above it. */
     var lift: () -> Int = { 0 }
 
@@ -148,12 +148,37 @@ class UndoPill(ctx: Context) : TextView(ctx) {
         hideIn(forMs)
     }
 
-    private fun reposition() {
+    // Where it floats is a lift under its own moves (never a new layout): the moves read and set [own], and the
+    // lift is added to what's drawn, so a dock melting or coming back carries the pill with it on a spring.
+    private var own = 0f
+    private var base = 0f
+    private val baseSpring = Motion.land(0f)
+    private var baseRun: Motion.Runner? = null
+
+    override fun setTranslationY(y: Float) { own = y; super.setTranslationY(y + base) }
+    override fun getTranslationY(): Float = own
+
+    /** Above the dock and the bars as they are now: gliding there while it shows ([glide]), else at once. */
+    private fun place(glide: Boolean) {
         (layoutParams as? FrameLayout.LayoutParams)?.let {
-            val want = bottomInset + lift() + (8 * d).toInt()
+            val want = (8 * d).toInt()
             if (it.bottomMargin != want) { it.bottomMargin = want; layoutParams = it }
         }
+        val to = -(bottomInset + lift()).toFloat()
+        if (to == base && baseRun == null) return
+        baseRun?.cancel(); baseRun = null
+        if (!glide || visibility != VISIBLE || !Motion.on) {
+            baseSpring.snap(to); base = to; super.setTranslationY(own + base); return
+        }
+        baseSpring.snap(base, baseSpring.speed)
+        baseSpring.to(to)
+        baseRun = Motion.run(this, baseSpring, { v -> base = v; super.setTranslationY(own + base) }) { baseRun = null }
     }
+
+    /** The dock under it rose or melted: it glides to sit above it again. */
+    fun follow() = place(glide = true)
+
+    private fun reposition() = place(glide = false)
 
     val showing get() = visibility == VISIBLE && onUndo != null
 
@@ -196,8 +221,15 @@ class UndoPill(ctx: Context) : TextView(ctx) {
                 vt?.addMovement(e)
                 val dx = e.rawX - downX
                 val dy = e.rawY - downY
-                if (!dragging && (kotlin.math.abs(dx) > slop || dy > slop)) { dragging = true; parent?.requestDisallowInterceptTouchEvent(true) }
+                if (!dragging && (kotlin.math.abs(dx) > slop || dy > slop)) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    // From here on, so it doesn't jump by the slop as it's taken.
+                    downX = e.rawX - translationX; downY = e.rawY - maxOf(translationY, 0f)
+                }
                 if (dragging) {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
                     translationX = dx
                     // Down it moves freely; up it barely gives.
                     translationY = if (dy > 0) dy else dy * 0.15f
@@ -218,7 +250,10 @@ class UndoPill(ctx: Context) : TextView(ctx) {
                 dragging = false
                 val fast = 900 * d
                 val away = kotlin.math.abs(translationX) > width * 0.33f || kotlin.math.abs(vx) > fast || translationY > height * 0.9f || vy > fast
-                if (away) flyOff(if (kotlin.math.abs(translationX) > translationY || kotlin.math.abs(vx) > vy) (if (translationX + vx * 0.1f >= 0f) 1 else -1) else 0)
+                if (away) {
+                    val side = kotlin.math.abs(translationX) > translationY || kotlin.math.abs(vx) > vy
+                    flyOff(if (side) (if (translationX + vx * 0.1f >= 0f) 1 else -1) else 0, if (side) kotlin.math.abs(vx) else vy.coerceAtLeast(0f))
+                }
                 else settleBack()
             }
         }
@@ -226,7 +261,7 @@ class UndoPill(ctx: Context) : TextView(ctx) {
     }
 
     /** Off the side it was flicked to ([dir] -1 or 1), or down (0), then gone; nothing is undone. */
-    private fun flyOff(dir: Int) {
+    private fun flyOff(dir: Int, speed: Float = 0f) {
         if (progressK >= 0f) progressAway = true
         progressK = -1f
         onUndo = null
@@ -235,6 +270,9 @@ class UndoPill(ctx: Context) : TextView(ctx) {
         val x1 = if (dir == 0) x0 else dir * (width + 40 * d)
         val y1 = if (dir == 0) y0 + height * 2.5f else y0
         val s = Motion.leave(0f)
+        // At the speed it was flicked, so it carries on rather than slowing and then going.
+        val far = kotlin.math.hypot(x1 - x0, y1 - y0)
+        s.snap(0f, if (far > 1f) (speed / far).coerceIn(0f, 14f) else 0f)
         s.to(1f)
         slider?.cancel()
         slider = Motion.run(this, s, { k ->
