@@ -57,13 +57,12 @@ class RunningService : Service() {
                 setShowBadge(false)
             })
         val kept = Tabs.all.filter { it.keepRunning && it.web != null }
-        if (kept.isEmpty()) { stopSelf(); return START_NOT_STICKY }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 1, Intent(this, RunningService::class.java).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         // A private tab is named only as a private tab.
-        val what = if (kept.size == 1) (if (kept[0].isPrivate) "a private tab" else kept[0].name) else "${kept.size} tabs"
+        val what = if (kept.isEmpty()) "a tab" else if (kept.size == 1) (if (kept[0].isPrivate) "a private tab" else kept[0].name) else "${kept.size} tabs"
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_mono)
             .setContentTitle("Keeping $what running")
@@ -72,7 +71,9 @@ class RunningService : Service() {
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()
+        // Started as a foreground service, it must say so first, even with nothing left to keep running.
         try { startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) } catch (_: Exception) { stopSelf() }
+        if (kept.isEmpty()) stopSelf()
         return START_NOT_STICKY
     }
 
