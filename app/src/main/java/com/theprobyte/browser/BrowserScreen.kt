@@ -667,7 +667,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** The dock is the tabs page's to draw (its [TabsScreen.Morph] carries it up into the middle card). */
     var handed = false
-        set(v) { if (field != v) { field = v; applyMelt(meltK) } }
+        set(v) {
+            if (field == v) return
+            field = v; applyMelt(meltK)
+            // Back from the tabs: a thumb's light held while they rose fades now.
+            if (!v) for (b in arrayOf<View>(backButton, pill, menuButton)) Press.light(b, 0f, 0f, false)
+        }
 
     /** The dock (its glass and buttons), kept as a drawing for the tabs page while its own dock isn't laid out yet. */
     private var dockNode: android.graphics.RenderNode? = null
@@ -743,9 +748,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** How lit the dock's back is on [t]: dim with nowhere to go back to. */
     fun backAlphaFor(t: Tab?) = if (t != null && (t.web?.canGoBack() == true || t.opener != 0L)) 1f else 0.45f
 
-    /** The light under a thumb on the dock's back, address or menu, handed to the tabs page's that stand in for them. */
-    fun handLights(back: View, address: View, menu: View) {
-        Press.hand(backButton, back); Press.hand(pill, address); Press.hand(menuButton, menu)
+    /**
+     * The light under a thumb on the dock's back, address or menu, held and handed to the tabs page's that stand in
+     * for them; [out] gets how lit each was.
+     */
+    fun handLights(back: View, address: View, menu: View, out: FloatArray) {
+        out[0] = Press.hand(backButton, back); out[1] = Press.hand(pill, address); out[2] = Press.hand(menuButton, menu)
     }
 
     /** The dock's glass colour (the page's own with Settings › Look › Page's colour), for the tabs page's dock to ease from and into. */

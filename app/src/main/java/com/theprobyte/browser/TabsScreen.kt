@@ -100,6 +100,11 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private lateinit var moreBtn: RoundButton
     /** Where the browser's back, address and menu were, on this page, as the tabs came up (with its dock up). */
     private val fromBack = RectF()
+    // Above init: the tabs start rising while this page is still being made.
+    /** How lit the browser's back was (dim with nowhere to go back to): the tabs page's back eases from it. */
+    private var backFrom = 1f
+    /** How lit the thumb's light was on the browser's back, address and menu as the swipe began: it fades as the tabs come in. */
+    private val held = FloatArray(3)
     private val fromPill = RectF()
     private val fromMenu = RectF()
     /** The tabs came up out of the browser's dock (else its line, or not from the browser at all). */
@@ -269,12 +274,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         browser.dockRect(morph.dockAt)
         morph.fill = browser.dockFill()
         backFrom = browser.backAlpha
-        android.util.Log.w("KiteProbe", "dockFrom backFrom=$backFrom")
-        browser.handLights(backBtn, address, moreBtn)
+        browser.handLights(backBtn, address, moreBtn, held)
     }
-
-    /** How lit the browser's back was (dim with nowhere to go back to): the tabs page's back eases from it. */
-    private var backFrom = 1f
 
     /** Whether the moving card is drawing the page itself, live (then the browser leaves it out under the tabs). */
     private fun pageInCard(): Boolean {
@@ -316,7 +317,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         dk.alpha = 1f
         val ready = dk.height > 0 && dockBar.width > 0
         if (!fromDock || !ready) {
-            android.util.Log.w("KiteProbe", "applyDock not ready k=$k fromDock=$fromDock")
             dockMorphing = false
             dockBar.alpha = if (fromDock && k < 1f) 0f else 1f
             resetDock()
@@ -332,7 +332,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         dk.background?.alpha = (255 * fade).toInt()
         page.frostAlpha(fade)
         dk.invalidate()
-        if (k >= 1f) { dockMorphing = false; dockBar.alpha = 1f; resetDock(); return }
+        if (k >= 1f) {
+            dockMorphing = false; dockBar.alpha = 1f; resetDock()
+            // All the way in: a thumb's light handed over is gone.
+            if (held.any { it > 0f }) { held.fill(0f); for (v in arrayOf<View>(backBtn, address, moreBtn)) Press.set(v, 0f) }
+            return
+        }
         dockMorphing = true
         dockBar.alpha = 0f
         restOf(backBtn, toBack); restOf(address, toPill); restOf(moreBtn, toMenu)
@@ -347,7 +352,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         address.extend = (fromPill.width() - toPill.width()) * left
         address.ghostEnd = 1f - step(0f, 0.45f, k)
         backBtn.alpha = backFrom + (1f - backFrom) * step(0.1f, 0.7f, k)
-        android.util.Log.w("KiteProbe", "applyDock k=$k backFrom=$backFrom alpha=${backBtn.alpha} lit=${Press.lit(address)}")
+        val glow = 1f - step(0f, 0.5f, k)
+        Press.set(backBtn, held[0] * glow); Press.set(address, held[1] * glow); Press.set(moreBtn, held[2] * glow)
         val grow = step(0.18f, 0.8f, k)
         plusBtn.scaleX = 0.4f + 0.6f * grow; plusBtn.scaleY = 0.4f + 0.6f * grow
         plusBtn.alpha = grow
@@ -1224,8 +1230,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 c.translate(slabAt.left, slabAt.top)
                 dockBar.draw(c)
                 c.restore()
-                // A thumb's light handed over from the browser's dock fades here, drawn again until it's gone.
-                if (Press.lit(address) || Press.lit(backBtn) || Press.lit(moreBtn)) postInvalidateOnAnimation()
             } else if (!zoom && !dockMorphing && kk < 1f) {
                 // Not laid out yet (the first frame or two): the browser's dock as it was, so nothing blinks.
                 val n = dock ?: return

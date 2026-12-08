@@ -730,19 +730,24 @@ object Press {
 
     /**
      * The light under a thumb on [from] handed to [to] where it stands in for it (the browser's dock becoming the tabs
-     * page's), lit as much and in the same place, then fading there as it would have: nothing goes out at once.
+     * page's): both held as lit as it is now, in the same place, for whoever carries it on to fade with [set]. How lit.
      */
-    fun hand(from: View, to: View) {
-        val a = lightOf(from) ?: return
-        val b = lightOf(to) ?: return
-        if (a.k <= 0.004f) return
+    fun hand(from: View, to: View): Float {
+        val a = lightOf(from) ?: return 0f
+        val b = lightOf(to) ?: return 0f
+        runs.remove(from)?.cancel(); springs[from]?.snap(a.k)
+        runs.remove(to)?.cancel(); springs[to]?.snap(a.k)
         b.x = a.x; b.y = a.y; b.k = a.k
-        springs.getOrPut(to) { Motion.follow(b.k) }.snap(b.k)
-        light(to, b.x, b.y, false)
+        to.invalidate()
+        return a.k
     }
 
-    /** Whether [v] is lit at all just now. */
-    fun lit(v: View) = (lightOf(v)?.k ?: 0f) > 0.004f
+    /** [v]'s light set to [k] by whoever carries it (a light handed over, fading as a move goes on). */
+    fun set(v: View, k: Float) {
+        val l = lightOf(v) ?: return
+        runs.remove(v)?.cancel(); springs[v]?.snap(k)
+        if (l.k != k) { l.k = k; v.invalidate() }
+    }
 
     /** The light gone at once (a card about to be carried off, so it isn't drawn still glowing). */
     fun rest(v: View) {
