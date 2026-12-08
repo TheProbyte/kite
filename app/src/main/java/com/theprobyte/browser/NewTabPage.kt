@@ -30,6 +30,11 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
     private val carrySub = Ui.text(ctx, "", 12.5f, Fonts.body, Retro.DIM).apply { fontFeatureSettings = "tnum"; isSingleLine = true }
     private var carryTab: Tab? = null
     private var shownFor = ""
+    /** Favorites' tiles and lines, kept: a change moves what's there rather than building it all again. */
+    private val tiles = HashMap<String, View>()
+    private val lines = ArrayList<LinearLayout>()
+    private val favLabel by lazy { Ui.label(context, "Favorites") }
+    private val emptyWords by lazy { Ui.text(context, "Pages you add to favorites from the menu wait here, a tap away.", 13.5f, Fonts.body, Retro.DIM) }
 
     init {
         addView(sky, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -73,7 +78,7 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
     fun refresh() {
         Outside.ask(context) { sky.invalidate() }
         val h = LocalTime.now().hour
-        hello.text = when (h) {
+        val greet = when (h) {
             in 5..11 -> "Good morning"
             in 12..17 -> "Good afternoon"
             in 18..22 -> "Good evening"
@@ -81,25 +86,56 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
         }
         val prefs = KiteApp.prefs(context)
         val n = prefs.blockedAll
-        sub.text = if (Tabs.now?.isPrivate == true) "Private: kept out of history, and its sites forgotten once it closes" else if (n > 0) "${"%,d".format(n)} tracker${if (n == 1L) "" else "s"} kept away so far" else "Trackers are kept away as you go"
+        val line = if (Tabs.now?.isPrivate == true) "Private: kept out of history, and its sites forgotten once it closes" else if (n > 0) "${"%,d".format(n)} tracker${if (n == 1L) "" else "s"} kept away so far" else "Trackers are kept away as you go"
+        // Changing while it's in front of you (a new hour, the count going up), the words change in place.
+        if (hello.text.toString() != greet) Motion.retell(listOf(hello)) { hello.text = greet }
+        if (sub.text.toString() != line) Motion.retell(listOf(sub)) { sub.text = line }
         sayCarry()
         val favs = Store.favorites ?: emptyList()
         val key = favs.joinToString("|") { it.url + it.title + (it.icon != null) }
         if (key == shownFor && grid.childCount > 0) { sky.go(); return }
+        val first = grid.childCount == 0
         shownFor = key
-        grid.removeAllViews()
-        if (favs.isEmpty()) {
-            grid.addView(Ui.text(context, "Pages you add to favorites from the menu wait here, a tap away.", 13.5f, Fonts.body, Retro.DIM), Ui.lp(bottom = (4 * d).toInt()))
-        } else {
-            grid.addView(Ui.label(context, "Favorites"), Ui.lp(bottom = (10 * d).toInt()))
-            for (row in favs.take(8).chunked(4)) {
-                val line = Ui.hbox(context)
-                for (f in row) line.addView(tile(f), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-                for (i in row.size until 4) line.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-                grid.addView(line, Ui.lp(bottom = (12 * d).toInt()))
-            }
-        }
+        favorites(favs.take(8), animate = !first && isShown)
         sky.go()
+    }
+
+    /**
+     * The favorites four across, kept between changes: one taken out fades where it was and the rest glide into
+     * its place; one added fades in.
+     */
+    private fun favorites(favs: List<Favorite>, animate: Boolean) {
+        val keys = favs.map { it.url + "\u0000" + it.title + (it.icon != null) }
+        val moving = ArrayList<View>()
+        moving.addAll(tiles.values); moving.add(favLabel); moving.add(emptyWords)
+        val fresh = ArrayList<View>()
+        val change = {
+            for ((k, v) in tiles.entries.toList()) if (k !in keys) {
+                tiles.remove(k)
+                val p = v.parent as? android.view.ViewGroup
+                if (p != null && animate) Motion.fadeAway(p, v) else p?.removeView(v)
+            }
+            for (l in lines) l.removeAllViews()
+            grid.removeAllViews()
+            if (favs.isEmpty()) {
+                grid.addView(emptyWords, Ui.lp(bottom = (4 * d).toInt()))
+            } else {
+                grid.addView(favLabel, Ui.lp(bottom = (10 * d).toInt()))
+                for ((r, row) in favs.chunked(4).withIndex()) {
+                    val l = lines.getOrNull(r) ?: Ui.hbox(context).also { lines.add(it) }
+                    for ((i, f) in row.withIndex()) {
+                        val k = keys[r * 4 + i]
+                        val t = tiles[k] ?: tile(f).also { tiles[k] = it; fresh.add(it) }
+                        (t.parent as? android.view.ViewGroup)?.removeView(t)
+                        l.addView(t, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+                    }
+                    for (i in row.size until 4) l.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                    grid.addView(l, Ui.lp(bottom = (12 * d).toInt()))
+                }
+            }
+            if (animate) for (v in fresh) { v.visibility = View.INVISIBLE; Motion.show(v, true, lift = 8f, grow = 0.06f) }
+        }
+        if (animate) Motion.flip(moving, change) else change()
     }
 
     /** The tab read part way down most lately (in the last 3 days), other than this one. */
@@ -108,12 +144,14 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
         val t = Tabs.all.filter { it !== Tabs.now && !it.blank && it.read in 0.05f..0.95f && now - it.seenAt < 3 * 86_400_000L }
             .maxByOrNull { it.seenAt }
         carryTab = t
-        if (t == null) { carry.visibility = View.GONE; return }
+        // Coming or going while it's in front of you, it fades rather than pops.
+        val soft = isShown
+        if (t == null) { if (carry.visibility == View.VISIBLE) { if (soft) Motion.show(carry, false) else carry.visibility = View.GONE }; return }
         carryTile.set(t.url, t.icon, t.title)
         carryTitle.text = t.name
         carrySub.text = "${(t.read * 100).toInt()}% read · ${Address.site(Address.host(t.url))}"
         carry.contentDescription = "Carry on reading ${t.name}"
-        carry.visibility = View.VISIBLE
+        if (carry.visibility != View.VISIBLE && soft) Motion.show(carry, true, lift = 8f) else carry.visibility = View.VISIBLE
     }
 
     private fun tile(f: Favorite): View {
