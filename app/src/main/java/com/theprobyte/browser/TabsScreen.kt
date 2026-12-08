@@ -172,9 +172,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         }
         grid.onHold = { t, r -> val g = t.group; if (g != null && inGroup == null) groupMenu(g, r) else cardMenu(t, r) }
         grid.onGroup = { g, r -> openGroup(g, r) }
+        grid.onOff = { if (inGroup != null) closeGroup() }
         grid.onJoin = { t, onto -> join(t, onto) }
         addView(menuAt, LayoutParams(1, 1))
-        behind.set(Tabs.now?.thumb)
         build(true)
         // Tabs not loaded since a restart show their soft pictures from last time.
         Shots.load(context, Tabs.all) { ride.invalidate(); morph.invalidate() }
@@ -199,7 +199,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.on = k < 1f
         ride.hidden = if (morph.on) t else null
         morph.invalidate()
-        // The page behind goes soft and dim first, so the tabs never come in over its words.
+        // The page behind goes soft and dim first, so the tabs never come in over its words: frosted where it is,
+        // never a picture of it laid over it (which shifted as it came).
         behind.alpha = (k * 1.7f).coerceIn(0f, 1f)
         // The browser itself frosts too (the house's kept blurs, nothing blurred afresh), so it's soft all the way.
         browser.frost = (k * 1.7f).coerceIn(0f, 1f)
@@ -1042,40 +1043,23 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         }
     }
 
-    /** The page you were on, behind everything: soft, and dimmed so the carousel reads over it. */
+    /**
+     * Frosted glass over the page you were on (the browser blurs itself where it is, [Screen.frost]): a smoked veil
+     * so the carousel reads over it, a little lighter at the top as glass catches the light.
+     */
     private class Behind(ctx: Context) : View(ctx) {
-        private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private val veil = Paint().apply { color = Retro.withAlpha(Retro.BG, 0.76f) }
-        /** The foot of the picture fading into the background, so no edge shows where it ends. */
-        private val foot = Paint()
-        private var footFor = -1f
-        private val r = RectF()
-        private var b: Bitmap? = null
-
-        fun set(bmp: Bitmap?) {
-            b = bmp
-            val d = resources.displayMetrics.density
-            setRenderEffect(if (bmp == null) null else android.graphics.RenderEffect.createBlurEffect(10 * d, 10 * d, android.graphics.Shader.TileMode.CLAMP))
-            invalidate()
-        }
+        private val veil = Paint().apply { color = Retro.withAlpha(Retro.BG, 0.34f) }
+        private val sheen = Paint()
+        private var sheenFor = -1
 
         override fun onDraw(c: Canvas) {
-            c.drawColor(Retro.BG)
-            val bmp = b
-            if (bmp != null) {
-                val s = width / bmp.width.toFloat()
-                r.set(0f, 0f, width.toFloat(), bmp.height * s)
-                c.drawBitmap(bmp, null, r, pic)
-                if (r.bottom < height) {
-                    val top = r.bottom - r.height() * 0.22f
-                    if (footFor != r.bottom) {
-                        footFor = r.bottom
-                        foot.shader = android.graphics.LinearGradient(0f, top, 0f, r.bottom, Retro.withAlpha(Retro.BG, 0f), Retro.BG, android.graphics.Shader.TileMode.CLAMP)
-                    }
-                    c.drawRect(0f, top, width.toFloat(), r.bottom + 1f, foot)
-                }
+            if (sheenFor != height) {
+                sheenFor = height
+                sheen.shader = android.graphics.LinearGradient(0f, 0f, 0f, height * 0.6f, Retro.withAlpha(Retro.INK, 0.045f), 0,
+                    android.graphics.Shader.TileMode.CLAMP)
             }
             c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
+            c.drawRect(0f, 0f, width.toFloat(), height * 0.6f, sheen)
         }
     }
 }
