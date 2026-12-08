@@ -269,11 +269,17 @@ class TabGrid(ctx: Context) : View(ctx) {
         if (flingV != 0f) {
             scroll += flingV * dt
             flingV *= exp(-3.4f * dt)
-            if (abs(flingV) < 30 * d || scroll < 0f || scroll > maxScroll) flingV = 0f
-            scroll = scroll.coerceIn(0f, maxScroll)
+            if (scroll < 0f || scroll > maxScroll) {
+                // Flung into an end: it gives a little with what speed is left, as the pages' scrolls do, then comes back.
+                val end = scroll.coerceIn(0f, maxScroll)
+                back.snap(end, flingV.coerceIn(-1200 * d, 1200 * d)); back.to(end); backing = true
+                flingV = 0f
+                moving = true
+                scroll = end
+            } else if (abs(flingV) < 30 * d) flingV = 0f
             moving = moving || flingV != 0f
         }
-        swipeTab?.let { t -> if (abs(swipe.value) >= width * 0.98f) { swipeTab = null; swipe.snap(0f); onClose(t) } }
+        swipeTab?.let { t -> if (abs(swipe.value) >= width * 0.75f) { swipeTab = null; swipe.snap(0f); onClose(t) } }
         if (items.isEmpty() || g <= 0f) { if (moving) postInvalidateOnAnimation() else clock.rest(); return }
         if (namesFor != cw) {
             namesFor = cw
