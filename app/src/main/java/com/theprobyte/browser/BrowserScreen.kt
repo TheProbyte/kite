@@ -867,7 +867,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (wasCurrent) {
             val opener = Tabs.indexOf(t.opener)
             Tabs.current = if (opener >= 0) opener else i.coerceAtMost(Tabs.all.size - 1)
-            show(Tabs.now, from = -1)
+            // Closed from the tabs page, the next tab's page is made once the browser is back on top, not as the
+            // cards slide over.
+            show(Tabs.now, from = -1, later = host.top() !== this)
         } else {
             if (i < Tabs.current) Tabs.current--
             sayTab()
@@ -990,6 +992,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** Back on top (a screen over it closed): the tab as it is now. */
     fun onTop() {
+        wake()
         val t = Tabs.now ?: return
         if (t.blank) newTab.refresh()
         t.web?.let { Web.apply(it, t, prefs) }
