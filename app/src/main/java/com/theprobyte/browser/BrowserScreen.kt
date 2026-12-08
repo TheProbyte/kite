@@ -1052,12 +1052,24 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // picture from its own top, drawn where the page's place starts (its cover, its card growing), put it that much
         // too high, so the page seemed to drop as it took over.
         val from = maxOf(stageAt[1], 0)
-        val bottomEdge = minOf(at[1] + w.height, stageAt[1] + stage.height, height, from + (w.width * 1.5f).toInt())
+        // The whole page as it shows, so a tab not loaded since grows into all of it, not a top cut off half way (the
+        // screenshots' emulator stopped answering for pictures that tall: there, the top alone).
+        val tall = if (DemoPages.on) from + (w.width * 1.5f).toInt() else Int.MAX_VALUE
+        val bottomEdge = minOf(at[1] + w.height, stageAt[1] + stage.height, height, tall)
         val src = Rect(at[0], from, at[0] + w.width, bottomEdge)
         if (src.height() < 8) { done(); return }
         val bmp = Bitmap.createBitmap((src.width() / Shots.SCALE).toInt().coerceAtLeast(1), (src.height() / Shots.SCALE).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
-            PixelCopy.request(host.window, src, bmp, { ok -> if (ok == PixelCopy.SUCCESS) { t.thumb = bmp; Shots.keep(context, t, bmp) }; done() }, main)
+            PixelCopy.request(host.window, src, bmp, { ok ->
+                if (ok == PixelCopy.SUCCESS) {
+                    // Kept as the phone keeps pictures read back (a page has no see-through parts): half the memory.
+                    val kept = bmp.copy(Bitmap.Config.RGB_565, false) ?: bmp
+                    if (kept !== bmp) bmp.recycle()
+                    t.thumb = kept
+                    Shots.keep(context, t, kept)
+                }
+                done()
+            }, main)
         } catch (e: Exception) { done() }
     }
 
@@ -1867,11 +1879,24 @@ private class Cover(ctx: android.content.Context) : View(ctx) {
         visibility = GONE
     }
 
+    private val footFade = android.graphics.Paint().apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, Retro.withAlpha(Retro.SHEET, 0f), Retro.SHEET, android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val footMatrix = android.graphics.Matrix()
+
     override fun onDraw(c: android.graphics.Canvas) {
         val b = pic ?: return
         val s = width.toFloat() / b.width
         dst.set(0f, 0f, width.toFloat(), b.height * s)
         if (dst.bottom < height) c.drawRect(0f, dst.bottom, width.toFloat(), height.toFloat(), under)
         c.drawBitmap(b, null, dst, paint)
+        // A picture kept shorter than the screen (from before whole pages were kept) melts away at its foot.
+        if (dst.bottom < height - 0.5f) {
+            val h = dst.height() * 0.14f
+            footMatrix.setScale(1f, h)
+            footMatrix.postTranslate(0f, dst.bottom - h)
+            footFade.shader.setLocalMatrix(footMatrix)
+            c.drawRect(0f, dst.bottom - h, width.toFloat(), dst.bottom + 0.5f, footFade)
+        }
     }
 }

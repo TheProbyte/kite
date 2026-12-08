@@ -1959,6 +1959,20 @@ class CardArt(private val d: Float) {
     private val dst = RectF()
     private val tile = RectF()
     private var liveWrap: android.graphics.RenderNode? = null
+    private val footFade = Paint().apply {
+        shader = android.graphics.LinearGradient(0f, 0f, 0f, 1f, Retro.withAlpha(Retro.SHEET, 0f), Retro.SHEET, android.graphics.Shader.TileMode.CLAMP)
+    }
+    private val footMatrix = android.graphics.Matrix()
+
+    /** The last stretch of a picture at [p] fading into the card's paper. */
+    private fun softFoot(c: Canvas, p: RectF, a: Float) {
+        val h = p.height() * 0.14f
+        footMatrix.setScale(1f, h)
+        footMatrix.postTranslate(0f, p.bottom - h)
+        footFade.shader.setLocalMatrix(footMatrix)
+        footFade.alpha = (255 * a).toInt()
+        c.drawRect(p.left, p.bottom - h, p.right, p.bottom + 0.5f, footFade)
+    }
 
     /** The picture a card shows: the page as it was last on screen, or kept from before (an old blurry one doesn't count). */
     fun pictureOf(t: Tab): Bitmap? =
@@ -2027,6 +2041,9 @@ class CardArt(private val d: Float) {
         if (b != null) {
             pic.alpha = (255 * a * k).toInt()
             c.drawBitmap(b, null, dst, pic)
+            // A picture that stops short of the card's foot (a page as tall as it was kept) melts into the card there,
+            // never a hard edge across it.
+            if (!t.blank && dst.bottom < r.bottom - 0.5f) softFoot(c, dst, a * k)
         } else {
             val tone = siteTone(t)
             fill.color = Retro.withAlpha(tone, (if (t.blank) 0.06f else 0.14f) * a)
