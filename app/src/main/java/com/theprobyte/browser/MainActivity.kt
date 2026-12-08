@@ -58,6 +58,13 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
     private var deepNode: android.graphics.RenderNode? = null
     private var dimNode: android.graphics.RenderNode? = null
     private val dimPaint = android.graphics.Paint()
+    /** Frosted glass's grain over the blur, so it reads as glass you could touch, not a smear. */
+    private var grainNode: android.graphics.RenderNode? = null
+    private val grainPaint = android.graphics.Paint().apply {
+        shader = Glass.noise()
+        alpha = 78
+        blendMode = android.graphics.BlendMode.OVERLAY
+    }
 
     /** How frosted it is, 0 (sharp) to 1, dimmed with it. The step back that goes with it is [Motion.frost]'s. */
     var frost: Float
@@ -68,7 +75,7 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
             val was = frostK
             frostK = k
             if ((was == 0f) != (k == 0f)) {
-                if (k == 0f) for (n in listOfNotNull(plainNode, softNode, deepNode, dimNode, sharpNode)) n.discardDisplayList()
+                if (k == 0f) for (n in listOfNotNull(plainNode, softNode, deepNode, dimNode, grainNode, sharpNode)) n.discardDisplayList()
                 invalidate()
             } else {
                 mixFrost()
@@ -102,6 +109,8 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
         deepNode?.alpha = ((k - 0.5f) * 2f).coerceIn(0f, 1f)
         // Dimmed toward the background, as if seen through smoked glass.
         dimNode?.alpha = frostDim * k
+        // The grain comes with the frost (none on the sharp screen).
+        grainNode?.alpha = k
     }
 
     /** A blur, made at a quarter of the screen's size (16 times fewer pixels to blur) and drawn back at full size. */
@@ -123,8 +132,9 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
         try { super.draw(rc) } finally { recording = false }
         sharp.endRecording()
         val plain = plainNode ?: blurNode("plain", 0f).also { plainNode = it }
-        val soft = softNode ?: blurNode("soft", 9 * d).also { softNode = it }
-        val deep = deepNode ?: blurNode("deep", 24 * d).also { deepNode = it }
+        // Frosted, not fogged: shapes and colours still read through it, softly.
+        val soft = softNode ?: blurNode("soft", 6 * d).also { softNode = it }
+        val deep = deepNode ?: blurNode("deep", 15 * d).also { deepNode = it }
         plain.setPosition(0, 0, width, height)
         plain.beginRecording().drawRenderNode(sharp)
         plain.endRecording()
@@ -145,6 +155,11 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
         dim.beginRecording().drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
         dim.endRecording()
         c.drawRenderNode(dim)
+        val grain = grainNode ?: android.graphics.RenderNode("grain").also { grainNode = it; it.setHasOverlappingRendering(false) }
+        grain.setPosition(0, 0, width, height)
+        grain.beginRecording().drawRect(0f, 0f, width.toFloat(), height.toFloat(), grainPaint)
+        grain.endRecording()
+        c.drawRenderNode(grain)
         mixFrost()
         // A sheet or menu open on this screen sits sharp over its frost.
         val at = drawingTime
