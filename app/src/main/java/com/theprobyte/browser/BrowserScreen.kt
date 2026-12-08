@@ -851,7 +851,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val web = if (t.blank || (fresh && later)) null else (t.web ?: makeWeb(t))
         if (old !== web) {
             // Only the page on screen draws ahead of where you are (smoother quick scrolling); the rest keep no extra.
-            old?.let { it.settings.offscreenPreRaster = false; it.onPause(); if (it !== leaving) stage.removeView(it) }
+            old?.let { o ->
+                o.settings.offscreenPreRaster = false
+                // A page kept running carries on out of sight.
+                if (Tabs.all.none { it.web === o && it.keepRunning }) o.onPause()
+                if (o !== leaving) stage.removeView(o)
+            }
             if (web != null) {
                 web.settings.offscreenPreRaster = true
                 (web.parent as? android.view.ViewGroup)?.removeView(web)
@@ -1000,7 +1005,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** Kite going to the background: the page rests, and what changed is kept. */
     fun paused() {
-        shownWeb?.onPause()
+        if (Tabs.now?.keepRunning != true) shownWeb?.onPause()
+        KeepRunning.away(context)
         Tabs.saveNow(context)
         prefs.keepBlocked()
         CookieManager.getInstance().flush()
@@ -1014,6 +1020,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     fun resumed() {
         shownWeb?.onResume()
+        KeepRunning.back(context)
     }
 
     /** A new tab, after the one showing; [url] empty for the new tab page. */
@@ -1524,6 +1531,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             if (t.web != null) {
                 rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN, gap = true) { openInApp(t) })
                 if (Web.desktop(context, t)) rows.add(MenuPop.Row("Write it here", Glyphs.G.TYPE) { ComposerSheet.open(this, t) })
+                rows.add(MenuPop.Row(if (t.keepRunning) "Let it rest when away" else "Keep running when away", Glyphs.G.CLOCK) {
+                    val on = !t.keepRunning
+                    KeepRunning.set(t, on, shownWeb)
+                    if (on) {
+                        // The notification that keeps Kite going while you're in another app needs Android's yes.
+                        host.ask(android.Manifest.permission.POST_NOTIFICATIONS) { }
+                        host.undo.show("${t.name} keeps running on another tab or app", "Undo") { KeepRunning.set(t, false, shownWeb) }
+                    } else host.note("${t.name} rests when you're away")
+                })
                 if (hasNotes()) rows.add(MenuPop.Row("Send to Notes", Glyphs.G.NOTE) { sendToNotes(t) })
                 rows.add(MenuPop.Row("Save as PDF", Glyphs.G.DOWNLOAD) { savePdf(t) })
             }

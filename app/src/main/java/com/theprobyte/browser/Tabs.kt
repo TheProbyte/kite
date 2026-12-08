@@ -23,6 +23,8 @@ class Tab(val id: Long, var url: String, var title: String) {
     /** Names its kept picture across restarts ([id] is new each time Kite starts). */
     var key: String = Shots.newKey()
     var icon: Bitmap? = null
+    /** Keep running: its page carries on out of sight and with Kite in the background ([KeepRunning]). */
+    var keepRunning = false
     var progress = 100
     /** Trackers kept away on this page (since it last started loading). */
     @Volatile var blocked = 0

@@ -2230,6 +2230,13 @@ class CardArt(private val d: Float) {
 
     /** A card's edge: frosted glass (a sheen over the top, light caught along its edge), a plain line, or its site's colour. */
     fun rim(c: Canvas, t: Tab, r: RectF, radius: Float, a: Float = 1f) {
+        // Kept running: a small teal light in its corner.
+        if (t.keepRunning) {
+            fill.color = Retro.withAlpha(Retro.BG, 0.7f * a)
+            c.drawCircle(r.right - 12 * d, r.top + 12 * d, 6.5f * d, fill)
+            fill.color = Retro.withAlpha(Retro.TEAL, a)
+            c.drawCircle(r.right - 12 * d, r.top + 12 * d, 4 * d, fill)
+        }
         // A tab in a group wears its colour, whatever the style.
         t.group?.let { ringOf(c, it.tone, r, radius, a); return }
         when (style) {
