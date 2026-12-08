@@ -70,6 +70,9 @@ class NewTabPage(ctx: Context, private val browser: BrowserScreen) : FrameLayout
         addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
 
+    /** How much at its foot the dock and the navigation bar cover (left out of its picture). */
+    val covered get() = scroll.paddingBottom
+
     /** Room at the top for the status bar (the sky goes on under it) and under it for the dock. */
     fun inset(top: Int, bottom: Int) {
         if (scroll.paddingBottom != bottom || scroll.paddingTop != top) scroll.setPadding(0, top, 0, bottom)

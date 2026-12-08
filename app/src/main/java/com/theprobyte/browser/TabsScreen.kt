@@ -1921,7 +1921,9 @@ class CardArt(private val d: Float) {
     private val tile = RectF()
 
     /** The picture a card shows: the page as it was last on screen, or kept from before (an old blurry one doesn't count). */
-    fun pictureOf(t: Tab): Bitmap? = t.thumb ?: t.shot?.takeIf { it.width >= 150 }
+    fun pictureOf(t: Tab): Bitmap? =
+        if (t.blank) t.thumb ?: (if (t.isPrivate) Shots.newTabPrivate else Shots.newTab)
+        else t.thumb ?: t.shot?.takeIf { it.width >= 150 }
 
     /** [t]'s card at [r], [a] seen through (drawn faded itself, never through a layer of its own). */
     fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float, a: Float = 1f) {
@@ -1931,7 +1933,13 @@ class CardArt(private val d: Float) {
         c.clipPath(clip)
         val b = pictureOf(t)
         var covered = false
-        if (b != null && !t.blank) {
+        if (b != null && t.blank) {
+            // The new tab page: its width across the card, its foot (the favorites) at the card's foot, its sky above.
+            val s = max(r.width() / b.width, r.height() / b.height * (1f - fit))
+            val w = b.width * s
+            dst.set(r.centerX() - w / 2, r.bottom - b.height * s, r.centerX() + w / 2, r.bottom)
+            covered = dst.top <= r.top + 0.5f && dst.left <= r.left + 0.5f && dst.right >= r.right - 0.5f
+        } else if (b != null) {
             // Across the top, crop to fill (a card) easing into fitting the width (the page itself).
             val crop = max(r.width() / b.width, r.height() / b.height)
             val s = crop + (r.width() / b.width - crop) * fit
@@ -1952,7 +1960,7 @@ class CardArt(private val d: Float) {
             c.drawRect(r, fill)
             paper(c, t, r, tone, a * (1f - k))
         }
-        if (b != null && !t.blank) {
+        if (b != null) {
             pic.alpha = (255 * a * k).toInt()
             c.drawBitmap(b, null, dst, pic)
         } else {

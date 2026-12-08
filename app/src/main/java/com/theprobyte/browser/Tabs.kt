@@ -187,6 +187,13 @@ object Shots {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val random = java.security.SecureRandom()
 
+    /**
+     * The new tab page as it last showed (its sky, greeting and favorites), one for ordinary tabs and one for
+     * private ones: a new tab's card shows it. Memory only.
+     */
+    var newTab: Bitmap? = null
+    var newTabPrivate: Bitmap? = null
+
     fun newKey(): String = java.lang.Long.toHexString(random.nextLong() and Long.MAX_VALUE)
     fun okKey(k: String) = k.isNotEmpty() && k.length <= 16 && k.all { it in '0'..'9' || it in 'a'..'f' }
 

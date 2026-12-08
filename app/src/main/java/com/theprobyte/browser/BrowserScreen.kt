@@ -98,6 +98,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val fadeRoom = (34 * d).toInt()
     private val meltLater = Runnable { if (canMelt()) hideDock() }
     private val snapLater = Runnable { if (host.top() === this && Tabs.now?.blank == false) thumbNow() }
+    /** The new tab page's picture, once it has settled on screen (so a new tab made from the tabs page has it too). */
+    private val snapNewTabLater = Runnable { if (host.top() === this && Tabs.now?.blank == true) thumbNow() }
     /** The dock stepped aside for typing into the page: it comes back when the keyboard goes. */
     private var hidForTyping = false
     /** How far the page sits below the top of the screen: the status bar's height, or 0 once it's under the bar (above init: show() moves it). */
@@ -744,6 +746,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             newTab.visibility = View.VISIBLE
             newTab.alpha = 1f
             newTab.refresh()
+            main.removeCallbacks(snapNewTabLater)
+            main.postDelayed(snapNewTabLater, 900)
         } else if (newTab.parent != null && newTab !== leaving) {
             // Going somewhere from a new tab: its sky fades away over the page coming in (never just gone).
             if (animate && !sliding && Motion.on && isShown && newTab.visibility == View.VISIBLE && newTab.alpha > 0.02f) fadeNewTab()
@@ -851,6 +855,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Opens [url] in the tab showing (or [t]). */
     fun load(t: Tab, url: String) {
         if (t.blank && t.web == null) {
+            // Its card was the new tab page: from here it's the page's.
+            t.thumb = null
             t.url = url
             show(t)
             return
@@ -1002,8 +1008,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now ?: return done()
         // Only while nothing's over the page: the picture is taken from the screen as it is.
         if (host.top() !== this) { done(); return }
+        if (t.blank) { snapNewTab(t, done); return }
         val w = shownWeb
-        if (t.blank || w == null || !w.isLaidOut || w.width == 0) { done(); return }
+        if (w == null || !w.isLaidOut || w.width == 0) { done(); return }
         val at = IntArray(2)
         w.getLocationInWindow(at)
         // The page's top as it shows (a card shows no more; a loaded tab grows as the page itself), sharp enough for a
@@ -1016,6 +1023,30 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val bmp = Bitmap.createBitmap((src.width() / Shots.SCALE).toInt().coerceAtLeast(1), (src.height() / Shots.SCALE).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
             PixelCopy.request(host.window, src, bmp, { ok -> if (ok == PixelCopy.SUCCESS) { t.thumb = bmp; Shots.keep(context, t, bmp) }; done() }, main)
+        } catch (e: Exception) { done() }
+    }
+
+    /**
+     * The new tab page as it shows, down to the dock (its sky, greeting and favorites): the picture on its card, and on
+     * every new tab's card until it's shown itself. Never kept on the phone.
+     */
+    private fun snapNewTab(t: Tab, done: () -> Unit) {
+        val v = newTab
+        if (v.parent == null || v.visibility != View.VISIBLE || !v.isLaidOut || v.width == 0) { done(); return }
+        val at = IntArray(2)
+        v.getLocationInWindow(at)
+        val top = maxOf(at[1], 0)
+        val src = Rect(at[0], top, at[0] + v.width, minOf(at[1] + v.height - v.covered, height))
+        if (src.height() < 8) { done(); return }
+        val bmp = Bitmap.createBitmap((src.width() / Shots.SCALE).toInt().coerceAtLeast(1), (src.height() / Shots.SCALE).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(host.window, src, bmp, { ok ->
+                if (ok == PixelCopy.SUCCESS && t.blank) {
+                    t.thumb = bmp
+                    if (t.isPrivate) Shots.newTabPrivate = bmp else Shots.newTab = bmp
+                }
+                done()
+            }, main)
         } catch (e: Exception) { done() }
     }
 
