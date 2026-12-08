@@ -609,7 +609,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** The dock (or the line) on its way up into the tabs, [k] of the way: its buttons fade as the glass leaves it. */
     fun lift(k: Float) {
-        liftRun?.cancel(); liftRun = null
         setLift(k)
     }
 
@@ -618,15 +617,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         applyMelt(meltK)
     }
 
-    private var liftRun: Motion.Runner? = null
-
-    /** The dock (or the line) fading back in, once a tab has grown into its page. */
-    fun liftBack() {
-        liftRun?.cancel()
-        val s = Motion.settle(liftK)
-        s.to(0f)
-        liftRun = Motion.run(this, s, { setLift(it) }) { liftRun = null }
-    }
 
     /** The dock is the tabs page's to draw (its [TabsScreen.Morph] carries it up into the middle card). */
     var handed = false
@@ -647,6 +637,40 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             c.save()
             c.translate(v.left.toFloat(), v.top.toFloat())
             v.draw(c)
+            c.restore()
+        }
+        n.endRecording()
+        return n
+    }
+
+    private var footNode: android.graphics.RenderNode? = null
+
+    /**
+     * What sits at the foot of the page, the dock or the line, drawn as it is now in the browser's own place (whatever
+     * its fade), for a tab growing into its page to carry at its foot, so it's already there when the page lands.
+     */
+    fun footPicture(): android.graphics.RenderNode? {
+        if (width == 0 || height == 0) return null
+        val n = footNode ?: android.graphics.RenderNode("foot").also { footNode = it }
+        n.setPosition(0, 0, width, height)
+        val c = n.beginRecording()
+        if (dockUp && dock.width > 0) {
+            c.save()
+            c.translate(dock.left.toFloat(), dock.top.toFloat())
+            dock.background?.let { it.setBounds(0, 0, dock.width, dock.height); it.draw(c) }
+            for (i in 0 until dock.childCount) {
+                val v = dock.getChildAt(i)
+                if (v.visibility != View.VISIBLE) continue
+                c.save()
+                c.translate(v.left.toFloat(), v.top.toFloat())
+                v.draw(c)
+                c.restore()
+            }
+            c.restore()
+        } else if (line.visibility == View.VISIBLE && line.width > 0) {
+            c.save()
+            c.translate(line.left.toFloat(), line.top.toFloat())
+            line.draw(c)
             c.restore()
         }
         n.endRecording()

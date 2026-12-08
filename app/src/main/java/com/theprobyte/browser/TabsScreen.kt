@@ -274,7 +274,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.alpha = 1f
         ride.hidden = t
         grid.hidden = t
-        // The dock comes back with the page, so it's the browser's own again (still hidden: it fades in once landed).
+        // The dock comes back with the page: the card carries it at its foot as it grows ([Morph.foot]), and once the
+        // page lands it's the browser's own again, in the same place, so it's simply there.
         browser.handed = false
         browser.lift(1f)
     }
@@ -292,14 +293,14 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     }
 
     /**
-     * The card fills the screen: the blur goes and the browser shows through, the same page at the same size, in one
-     * frame (a live card simply goes; a picture fades into the page), then the dock fades in.
+     * The card fills the screen: the blur goes and the browser shows through, the same page at the same size, with its
+     * dock where the card carried it, in one frame (a live card simply goes; a picture fades into the page).
      */
     private fun landed(done: () -> Unit) {
         zoomAt(1f)
         behind.alpha = 0f
         browser.frost = 0f
-        browser.liftBack()
+        browser.lift(0f)
         if (morph.live) {
             morph.on = false
             morph.invalidate()
@@ -1009,6 +1010,22 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             // Its page comes through the glass as it rises (from the dock it starts as glass alone).
             val seen = if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
             if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen)
+            // The page's dock (or line) comes with it, at its foot and its width, so it's there as the page lands.
+            val f = if (zoom) step(0.15f, 0.7f, kk) else 0f
+            val foot = if (f > 0f) browser.footPicture() else null
+            if (foot != null && to.width() > 0f) {
+                val s = now.width() / to.width()
+                // Under a page that ends above the dock, the dock sits under the card, as it will under the page.
+                val under = (browser.height - to.bottom).coerceAtLeast(0f)
+                c.save()
+                if (under == 0f) { clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW); c.clipPath(clip) }
+                c.translate(now.left, now.bottom + under * s)
+                c.scale(s, s)
+                c.translate(-to.left, -browser.height.toFloat())
+                foot.alpha = f
+                c.drawRenderNode(foot)
+                c.restore()
+            }
             if (!zoom) {
                 // The dock's own glass, clearing as it becomes the card.
                 val g = (1f - step(0.12f, 0.7f, kk)) * (if (browser.dockUp) 1f else step(0f, 0.12f, kk))
