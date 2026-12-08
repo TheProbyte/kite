@@ -1850,7 +1850,7 @@ class CardArt(private val d: Float) {
         // Under a picture that covers it all, nothing (faded, it would show through).
         if (!covered) { fill.color = Retro.withAlpha(Retro.SHEET, a); c.drawRect(r, fill) }
         if (arriving && k < 1f) {
-            val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+            val tone = siteTone(t)
             fill.color = Retro.withAlpha(tone, 0.14f * a * (1f - k))
             c.drawRect(r, fill)
             paper(c, t, r, tone, a * (1f - k))
@@ -1859,7 +1859,7 @@ class CardArt(private val d: Float) {
             pic.alpha = (255 * a * k).toInt()
             c.drawBitmap(b, null, dst, pic)
         } else {
-            val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+            val tone = siteTone(t)
             fill.color = Retro.withAlpha(tone, (if (t.blank) 0.06f else 0.14f) * a)
             c.drawRect(r, fill)
             val cy = r.centerY() - 12 * d
@@ -1945,12 +1945,12 @@ class CardArt(private val d: Float) {
     private val m = android.graphics.Matrix()
     private val bar = RectF()
     private val laid = java.util.WeakHashMap<Tab, Laid>()
-    private class Laid(val key: String, val label: CharSequence, val title: StaticLayout)
+    private class Laid(val title0: String, val url: String, val icon: Boolean, val font: Any, val label: CharSequence, val title: StaticLayout)
     private val ref = 180 * d
 
     private fun laidOut(t: Tab, icon: Boolean): Laid {
-        val key = "${t.title}\n${t.url}\n$icon\n${Fonts.display.hashCode()}"
-        laid[t]?.takeIf { it.key == key }?.let { return it }
+        // Compared as they are: nothing made per frame to find it's the same.
+        laid[t]?.takeIf { it.title0 == t.title && it.url == t.url && it.icon == icon && it.font === Fonts.display }?.let { return it }
         val pad = 16 * d
         label.typeface = Fonts.mono
         label.textSize = 10.5f * d
@@ -1961,7 +1961,7 @@ class CardArt(private val d: Float) {
         val name = Address.shortName(t.title, t.url)
         val title = StaticLayout.Builder.obtain(name, 0, name.length, head, (ref - 2 * pad).toInt())
             .setMaxLines(4).setEllipsize(TextUtils.TruncateAt.END).setLineSpacing(0f, 1.04f).setIncludePad(false).build()
-        return Laid(key, site, title).also { laid[t] = it }
+        return Laid(t.title, t.url, icon, Fonts.display, site, title).also { laid[t] = it }
     }
 
     private fun paper(c: Canvas, t: Tab, r: RectF, tone: Int, a: Float) {
@@ -1979,10 +1979,7 @@ class CardArt(private val d: Float) {
         var x = pad
         if (icon != null) {
             tile.set(pad, pad, pad + 18 * d, pad + 18 * d)
-            // The little mark alone goes through a layer to fade (it's small).
-            val save = if (a < 1f) c.saveLayerAlpha(tile, (255 * a).toInt()) else -1
-            mark.draw(c, tile, 5 * d, icon, t.url, t.title)
-            if (save >= 0) c.restoreToCount(save)
+            mark.draw(c, tile, 5 * d, icon, t.url, t.title, a)
             x += 26 * d
         }
         label.color = Retro.withAlpha(Retro.blend(tone, Retro.INK, 0.35f), a)
@@ -2022,15 +2019,26 @@ class CardArt(private val d: Float) {
     }
     private val mm = android.graphics.Matrix()
 
+    private val hsv = FloatArray(3)
+    private class SiteTone(val url: String, val tone: Int)
+    private val siteTones = java.util.WeakHashMap<Tab, SiteTone>()
+
+    /** Its site's colour from the ring, worked out once per address (not every frame). */
+    fun siteTone(t: Tab): Int {
+        siteTones[t]?.takeIf { it.url == t.url }?.let { return it.tone }
+        val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+        siteTones[t] = SiteTone(t.url, tone)
+        return tone
+    }
+
     /** Its colour, for a tinted card: the page's own (its theme-color) when it has a colour to it, else its site's. */
     fun toneOf(t: Tab): Int {
         val c = t.tint
         if (c != 0) {
-            val hsv = FloatArray(3)
             android.graphics.Color.colorToHSV(c, hsv)
             if (hsv[1] > 0.25f && hsv[2] > 0.3f) return c or (0xff shl 24)
         }
-        return Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+        return siteTone(t)
     }
 
     /** A card's edge: frosted glass (a sheen over the top, light caught along its edge), a plain line, or its site's colour. */

@@ -340,7 +340,10 @@ class MarkArt(private val d: Float) {
     private val clip = android.graphics.Path()
     private val inner = RectF()
 
-    fun draw(c: Canvas, r: RectF, radius: Float, icon: Bitmap?, url: String?, title: String? = null) {
+    /** [a]: how much it shows (each part faded as it's drawn, never through a layer). */
+    fun draw(c: Canvas, r: RectF, radius: Float, icon: Bitmap?, url: String?, title: String? = null, a: Float = 1f) {
+        val ai = (255 * a.coerceIn(0f, 1f)).toInt()
+        pic.alpha = ai
         clip.reset()
         clip.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
         c.save()
@@ -353,6 +356,7 @@ class MarkArt(private val d: Float) {
             } else {
                 // A logo with clear edges: glass in its own colour behind it, the logo large on it.
                 fill.color = Retro.blend(Retro.SHEET, look.color, 0.38f)
+                fill.alpha = ai
                 c.drawRect(r, fill)
                 val s = r.width() * 0.66f
                 inner.set(r.centerX() - s / 2, r.centerY() - s / 2, r.centerX() + s / 2, r.centerY() + s / 2)
@@ -362,19 +366,23 @@ class MarkArt(private val d: Float) {
             val site = Address.site(Address.host(url))
             val tone = Retro.RING[(site.hashCode() and 0x7fffffff) % Retro.RING.size]
             fill.color = Retro.blend(Retro.SHEET, tone, 0.22f)
+            fill.alpha = ai
             c.drawRect(r, fill)
             val two = Address.initials(url, title)
             letters.textSize = r.width() * (if (two.length > 1) 0.34f else 0.42f)
             letters.color = Retro.blend(tone, Retro.INK, 0.25f)
+            letters.alpha = ai
             c.drawText(two, r.centerX(), r.centerY() + letters.textSize * 0.35f, letters)
         }
         // The pane of glass over it: light across the top, a little shade at the foot.
         m.setScale(1f, r.height()); m.postTranslate(0f, r.top)
         shine.shader.setLocalMatrix(m)
         foot.shader.setLocalMatrix(m)
+        shine.alpha = ai; foot.alpha = ai
         c.drawRect(r, shine)
         c.drawRect(r, foot)
         c.restore()
+        rim.alpha = ai
         rim.strokeWidth = max(1f, d * r.width() / (56 * d))
         rim.shader.setLocalMatrix(m)
         val h = rim.strokeWidth / 2

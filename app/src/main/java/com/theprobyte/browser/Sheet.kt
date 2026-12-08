@@ -1092,7 +1092,8 @@ class MenuPop(ctx: Context, private val anchor: View, rows: List<Row>, private v
         card.scaleY = 0.35f + 0.65f * v
         card.alpha = (k * 2.5f).coerceAtMost(1f)
         // The rows come in from the bottom up, nearest the thumb first.
-        for ((i, row) in lines.asReversed().withIndex()) {
+        for (i in lines.indices) {
+            val row = lines[lines.size - 1 - i]
             val r = ((k - 0.12f - i * 0.07f) / 0.5f).coerceIn(0f, 1f)
             row.alpha = r
             row.translationY = 8 * d * (1f - r)
