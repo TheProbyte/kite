@@ -479,22 +479,22 @@ class MainActivity : Activity() {
             still(below)
             below.visibility = View.VISIBLE
             var gone = false
-            val remove = { if (!gone) { gone = true; stage.removeView(top); Motion.frost(below, 0f) } }
+            // The screen behind is told it's on top again once this one has gone, so whatever it does then (laying
+            // itself out again, building a list) never lands on a frame of the going.
+            val remove = { if (!gone) { gone = true; stage.removeView(top); Motion.frost(below, 0f); if (stack.lastOrNull() === below) below.onShown() } }
             top.leave(remove)
             stage.postDelayed(remove, 900)
             top.onLeaving()
-            below.onShown()
             return
         }
         var gone = false
-        val remove = { if (!gone) { gone = true; still(top); stage.removeView(top) } }
+        val remove = { if (!gone) { gone = true; still(top); stage.removeView(top); if (stack.lastOrNull() === below) below.onShown() } }
         glide(top, Motion.leave(), offstage(top.cameIn).let { if (top.cameIn == Way.RISE) Pose(y = it.y * 0.7f, a = 0f, s = 0.96f, r = it.r, py = 1f) else it }, remove)
         stage.postDelayed(remove, 600)
         still(below)
         below.visibility = View.VISIBLE
         glide(below, Motion.follow(), Pose())
         top.onLeaving()
-        below.onShown()
     }
 
     /** Back to the list (after saving a new login, say). */
