@@ -34,6 +34,7 @@ object Help {
         "Slide the address" to "Left or right along the address in the dock: the next tab or the one before",
         "Hold the address" to "Copy or share the page's link, change it, or go to what's copied",
         "Hold a link or a picture" to "Peek at it over this page, open it in a new tab or behind this one, copy or share it, save a picture",
+        "Rest a finger on a desktop page" to "With Desktop site, a finger resting a moment is a mouse over that spot: what the page shows on hover (a picture's buttons, a menu) appears, and lifting doesn't tap. A quick tap is still a tap",
         "Pull past the top of a page" to "Reloads it: let go once the circle lights (Settings › Pages)",
         "Swipe up on the dock" to "The page shrinks into its card, following your finger, as the dock sinks away; let go early and it grows back. From the thin line too",
         "Hold the menu button" to "The menu opens under your thumb: slide onto what you want and let go",

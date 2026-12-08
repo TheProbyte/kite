@@ -54,6 +54,8 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
          */
         var foot = 0
         private const val QUOTE = 0x4b17f
+        /** How long a finger rests before it's a mouse over the spot (well short of a hold). */
+        private const val HOVER_MS = 260L
     }
 
     override fun dispatchApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
@@ -106,7 +108,58 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
     }
 
 
+    // ---- Hover, without a mouse (Desktop site) ----
+    // A computer's page keeps things hidden until a mouse is over them (a picture's buttons, a menu). Here a finger resting
+    // a moment is that mouse: the page is told the pointer is there, through Android's own mouse events (no script), and
+    // let go then it doesn't count as a tap, so what showed stays to be tapped. A quick tap is a tap; held on, a hold.
+
+    /** Set for a page shown as the computer's version. */
+    var hovers = false
+    private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+    private val holdMs = android.view.ViewConfiguration.getLongPressTimeout().toLong()
+    private var downX = 0f
+    private var downY = 0f
+    private var still = true
+    private var hovered = false
+    private val hoverNow = Runnable {
+        if (touching && still && pulled == 0f) { hovered = true; hover(downX, downY); Buzz.buzz(this, Buzz.Kind.SOFT) }
+    }
+
+    /** The page told a mouse is over ([x], [y]). */
+    private fun hover(x: Float, y: Float) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+        val at = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y })
+        for (a in intArrayOf(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE)) {
+            val ev = MotionEvent.obtain(now, now, a, 1, props, at, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0)
+            dispatchGenericMotionEvent(ev)
+            ev.recycle()
+        }
+    }
+
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (hovers) when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; still = true; hovered = false
+                removeCallbacks(hoverNow); postDelayed(hoverNow, HOVER_MS)
+            }
+            MotionEvent.ACTION_MOVE -> if (still && (kotlin.math.abs(e.x - downX) > slop || kotlin.math.abs(e.y - downY) > slop)) {
+                still = false; removeCallbacks(hoverNow)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> { still = false; removeCallbacks(hoverNow) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(hoverNow)
+                if (e.actionMasked == MotionEvent.ACTION_UP && hovered && still && e.eventTime - e.downTime < holdMs) {
+                    // Rested, not held: the touch is called off (no tap), and the mouse stays where the finger was.
+                    touching = false
+                    val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(c); c.recycle()
+                    hover(e.x, e.y)
+                    hovered = false
+                    return true
+                }
+                hovered = false
+            }
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { touching = true; pulled = 0f; lastY = e.y }
             MotionEvent.ACTION_MOVE -> {
@@ -337,6 +390,7 @@ object Web {
         s.textZoom = (prefs.textZoom + site.zoom).coerceIn(50, 250)
         s.isAlgorithmicDarkeningAllowed = prefs.darkPages
         val agent = if (t.desktop || site.desktop) DESKTOP else mobileAgent
+        (w as? KiteWeb)?.hovers = t.desktop || site.desktop
         if (s.userAgentString != agent) s.userAgentString = agent
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, site.cookies ?: prefs.thirdPartyCookies)
         blocking = prefs.blockTrackers
