@@ -373,6 +373,9 @@ class MainActivity : Activity() {
                        val r: Float = 0f, val f: Float = 0f, val py: Float = 0.5f)
 
     private val moving = java.util.WeakHashMap<Screen, Motion.Runner>()
+    /** Each screen's move as it goes: its spring and the two poses, so a move that replaces it carries on its speed. */
+    private class Move(val spring: Spring, val from: Pose, val to: Pose)
+    private val moves = java.util.WeakHashMap<Screen, Move>()
 
     private fun poseOf(v: Screen): Pose {
         val f = Motion.frostOf(v)
@@ -394,20 +397,45 @@ class MainActivity : Activity() {
     /** Stops whatever is moving [v], leaving it where it is. */
     private fun still(v: Screen) {
         moving.remove(v)?.cancel()
+        moves.remove(v)
         v.animate().cancel()
     }
 
     /** Moves [v] from where it is now to [to] on [spring], then [done]. */
-    private fun glide(v: Screen, spring: Spring, to: Pose, done: () -> Unit = {}) {
+    private fun glide(v: Screen, spring: Spring, to: Pose, speedPx: Float = Float.NaN, done: () -> Unit = {}) {
+        // A move it was in the middle of: how fast it was going, on whichever way it moves most now, so the new move
+        // carries on from it rather than starting from rest (a quick back during a push, say).
+        val was = moves.remove(v)
         still(v)
         val from = poseOf(v)
         fun mix(a: Float, b: Float, k: Float) = a + (b - a) * k
-        spring.snap(0f)
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        val da = (to.a - from.a) * w
+        var speed = 0f
+        if (!speedPx.isNaN()) {
+            // Let go from a finger: its speed along the way out.
+            val far = kotlin.math.hypot(dx, dy)
+            if (far > 1f) speed = (speedPx / far).coerceIn(0f, 12f)
+        } else if (was != null) {
+            val v0 = was.spring.speed
+            val ox = (was.to.x - was.from.x) * v0
+            val oy = (was.to.y - was.from.y) * v0
+            val oa = (was.to.a - was.from.a) * w * v0
+            speed = when {
+                kotlin.math.abs(dx) >= kotlin.math.abs(dy) && kotlin.math.abs(dx) >= kotlin.math.abs(da) && kotlin.math.abs(dx) > 1f -> ox / dx
+                kotlin.math.abs(dy) >= kotlin.math.abs(da) && kotlin.math.abs(dy) > 1f -> oy / dy
+                kotlin.math.abs(da) > 1f -> oa / da
+                else -> 0f
+            }.coerceIn(-12f, 12f)
+        }
+        spring.snap(0f, speed)
         spring.to(1f)
+        moves[v] = Move(spring, from, to)
         moving[v] = Motion.run(v, spring, { k ->
             put(v, Pose(mix(from.x, to.x, k), mix(from.y, to.y, k), mix(from.a, to.a, k).coerceIn(0f, 1f),
                 mix(from.s, to.s, k), mix(from.r, to.r, k).coerceAtLeast(0f), mix(from.f, to.f, k).coerceIn(0f, 1f), mix(from.py, to.py, k)))
-        }, { moving.remove(v); done() })
+        }, { moving.remove(v); moves.remove(v); done() })
     }
 
     /** Where a screen waits before it comes in [way]. */
@@ -450,10 +478,10 @@ class MainActivity : Activity() {
         stack.add(s)
         stage.addView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH)); fit(s)
         put(s, offstage(way))
-        // Quick and firm (the follow spring): in place in about a quarter of a second, with no wobble to wait out.
-        glide(s, Motion.follow(), Pose())
+        // Quick and firm: in place in about a quarter of a second, landing without going past.
+        glide(s, Motion.land(), Pose())
         below?.let { b ->
-            glide(b, Motion.follow(), behind(way)) {
+            glide(b, Motion.land(), behind(way)) {
                 // Once covered, it stops being drawn.
                 if (stack.contains(b) && stack.lastOrNull() !== b) b.visibility = View.INVISIBLE
             }
@@ -489,11 +517,17 @@ class MainActivity : Activity() {
         }
         var gone = false
         val remove = { if (!gone) { gone = true; still(top); stage.removeView(top); if (stack.lastOrNull() === below) below.onShown() } }
-        glide(top, Motion.leave(), offstage(top.cameIn).let { if (top.cameIn == Way.RISE) Pose(y = it.y * 0.7f, a = 0f, s = 0.96f, r = it.r, py = 1f) else it }, remove)
+        val out = if (top.corner > 0f) {
+            // Let go of a back swipe: it keeps the shape the swipe gave it (smaller, rounded) and carries on the way
+            // the thumb pushed it, fading as it goes, rather than swelling back first.
+            val p = poseOf(top)
+            Pose(x = (if (top.translationX >= 0f) 1f else -1f) * w * 0.22f, a = 0f, s = p.s * 0.96f, r = p.r, py = 0.5f)
+        } else offstage(top.cameIn).let { if (top.cameIn == Way.RISE) Pose(y = it.y * 0.7f, a = 0f, s = 0.96f, r = it.r, py = 1f) else it }
+        glide(top, Motion.leave(), out, done = remove)
         stage.postDelayed(remove, 600)
         still(below)
         below.visibility = View.VISIBLE
-        glide(below, Motion.follow(), Pose())
+        glide(below, Motion.land(), Pose())
         top.onLeaving()
     }
 

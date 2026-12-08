@@ -30,6 +30,8 @@ object Motion {
     fun leave(v: Float = 0f) = Spring(v, 640f, 1f)
     /** Something landing back where it came from (the item page into its row): smooth, no bounce. */
     fun settle(v: Float = 0f) = Spring(v, 380f, 1f)
+    /** As quick as [follow], with no overshoot: a screen or the dock landing where it rests. */
+    fun land(v: Float = 0f) = Spring(v, 650f, 1f)
     /** Things coming in as a page opens: slower and softer than a sheet, settling without a bounce. */
     fun gentle(v: Float = 0f) = Spring(v, 150f, 0.94f)
     /** How long a hold takes to count as a hold (the ring around your thumb). */
