@@ -780,6 +780,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     // A page draws in one place a frame. While the tabs page's moving card is the page (shrinking into it, growing out
     // of it, live), it's drawn there alone; the tabs sit on their own light ([Ambient]), never a picture of the page.
 
+    /** Whether a screen is still over this one (one on its way off lets touches through to here). */
+    private fun covered(): Boolean {
+        val p = parent as? android.view.ViewGroup ?: return false
+        for (i in p.indexOfChild(this) + 1 until p.childCount) if (p.getChildAt(i) is Screen) return true
+        return false
+    }
+
     /** The tabs page is over the browser (set by it as it comes and goes). */
     var underTabs = false
 
@@ -1513,6 +1520,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** Holding the pill: the page's link, to copy or share, or what's copied, to go to. */
     private fun linkMenu() {
+        // Held while the tabs page is still going off over the page (it lets touches through as it goes): opened once
+        // it's gone, so it springs open in sight rather than appearing whole from behind it.
+        if (covered()) { postOnAnimation { linkMenu() }; return }
         val t = Tabs.now ?: return
         val rows = ArrayList<MenuPop.Row>()
         if (!t.blank) {
