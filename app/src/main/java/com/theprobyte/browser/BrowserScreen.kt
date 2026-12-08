@@ -737,6 +737,17 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         place(backButton, back); place(pill, pillOut); place(menuButton, menu)
     }
 
+    /** How lit the dock's back is (dim with nowhere to go back to), for the tabs page's back to start as. */
+    val backAlpha get() = backButton.alpha
+
+    /** How lit the dock's back is on [t]: dim with nowhere to go back to. */
+    fun backAlphaFor(t: Tab?) = if (t != null && (t.web?.canGoBack() == true || t.opener != 0L)) 1f else 0.45f
+
+    /** The light under a thumb on the dock's back, address or menu, handed to the tabs page's that stand in for them. */
+    fun handLights(back: View, address: View, menu: View) {
+        Press.hand(backButton, back); Press.hand(pill, address); Press.hand(menuButton, menu)
+    }
+
     /** The dock's glass colour (the page's own with Settings › Look › Page's colour), for the tabs page's dock to ease from and into. */
     fun dockFill(): Int = (dock.background as? Glass)?.fill ?: Retro.withAlpha(Retro.SHEET, 0.96f)
 
@@ -961,7 +972,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         pill.set(t)
         if (t != null && !t.blank) line.set(Address.shown(t.url), t.url.startsWith("http:"))
         sayLoading(t)
-        backButton.alpha = if (t != null && (t.web?.canGoBack() == true || t.opener != 0L)) 1f else 0.45f
+        backButton.alpha = backAlphaFor(t)
     }
 
     /** Opens [url] in the tab showing (or [t]). */

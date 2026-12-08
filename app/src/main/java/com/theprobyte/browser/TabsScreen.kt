@@ -268,7 +268,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         for (q in arrayOf(fromBack, fromPill, fromMenu)) q.offset(-spot[0].toFloat(), -spot[1].toFloat())
         browser.dockRect(morph.dockAt)
         morph.fill = browser.dockFill()
+        backFrom = browser.backAlpha
+        browser.handLights(backBtn, address, moreBtn)
     }
+
+    /** How lit the browser's back was (dim with nowhere to go back to): the tabs page's back eases from it. */
+    private var backFrom = 1f
 
     /** Whether the moving card is drawing the page itself, live (then the browser leaves it out under the tabs). */
     private fun pageInCard(): Boolean {
@@ -339,6 +344,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         address.translationY = (fromPill.centerY() - toPill.centerY()) * left
         address.extend = (fromPill.width() - toPill.width()) * left
         address.ghostEnd = 1f - step(0f, 0.45f, k)
+        backBtn.alpha = backFrom + (1f - backFrom) * step(0.1f, 0.7f, k)
         val grow = step(0.18f, 0.8f, k)
         plusBtn.scaleX = 0.4f + 0.6f * grow; plusBtn.scaleY = 0.4f + 0.6f * grow
         plusBtn.alpha = grow
@@ -347,7 +353,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
     private fun resetDock() {
         for (v in arrayOf<View>(backBtn, moreBtn, address)) { v.translationX = 0f; v.translationY = 0f }
-        address.extend = 0f; address.ghostEnd = 0f
+        address.extend = 0f; address.ghostEnd = 0f; backBtn.alpha = 1f
         plusBtn.scaleX = 1f; plusBtn.scaleY = 1f; plusBtn.alpha = 1f
     }
 
@@ -418,7 +424,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.foot = null
         // The page's dock is what the tabs page's dock becomes as the card grows (with it melted, the tabs' dock sinks away).
         fromDock = browser.dockUp
-        if (fromDock) dockFrom()
+        if (fromDock) { dockFrom(); backFrom = browser.backAlphaFor(t) }
         address.set(t)
         morph.k = 0f
         morph.on = true
@@ -1215,6 +1221,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 c.translate(slabAt.left, slabAt.top)
                 dockBar.draw(c)
                 c.restore()
+                // A thumb's light handed over from the browser's dock fades here, drawn again until it's gone.
+                if (Press.lit(address) || Press.lit(backBtn) || Press.lit(moreBtn)) postInvalidateOnAnimation()
             } else if (!zoom && !dockMorphing && kk < 1f) {
                 // Not laid out yet (the first frame or two): the browser's dock as it was, so nothing blinks.
                 val n = dock ?: return

@@ -728,6 +728,22 @@ object Press {
         if (runs[v] == null) runs[v] = Motion.run(v, s, { k -> l.k = k.coerceAtLeast(0f); v.invalidate() }) { runs.remove(v) }
     }
 
+    /**
+     * The light under a thumb on [from] handed to [to] where it stands in for it (the browser's dock becoming the tabs
+     * page's), lit as much and in the same place, then fading there as it would have: nothing goes out at once.
+     */
+    fun hand(from: View, to: View) {
+        val a = lightOf(from) ?: return
+        val b = lightOf(to) ?: return
+        if (a.k <= 0.004f) return
+        b.x = a.x; b.y = a.y; b.k = a.k
+        springs.getOrPut(to) { Motion.follow(b.k) }.snap(b.k)
+        light(to, b.x, b.y, false)
+    }
+
+    /** Whether [v] is lit at all just now. */
+    fun lit(v: View) = (lightOf(v)?.k ?: 0f) > 0.004f
+
     /** The light gone at once (a card about to be carried off, so it isn't drawn still glowing). */
     fun rest(v: View) {
         runs.remove(v)?.cancel()
