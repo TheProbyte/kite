@@ -269,6 +269,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         browser.dockRect(morph.dockAt)
         morph.fill = browser.dockFill()
         backFrom = browser.backAlpha
+        android.util.Log.w("KiteProbe", "dockFrom backFrom=$backFrom")
         browser.handLights(backBtn, address, moreBtn)
     }
 
@@ -315,6 +316,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         dk.alpha = 1f
         val ready = dk.height > 0 && dockBar.width > 0
         if (!fromDock || !ready) {
+            android.util.Log.w("KiteProbe", "applyDock not ready k=$k fromDock=$fromDock")
             dockMorphing = false
             dockBar.alpha = if (fromDock && k < 1f) 0f else 1f
             resetDock()
@@ -345,6 +347,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         address.extend = (fromPill.width() - toPill.width()) * left
         address.ghostEnd = 1f - step(0f, 0.45f, k)
         backBtn.alpha = backFrom + (1f - backFrom) * step(0.1f, 0.7f, k)
+        android.util.Log.w("KiteProbe", "applyDock k=$k backFrom=$backFrom alpha=${backBtn.alpha} lit=${Press.lit(address)}")
         val grow = step(0.18f, 0.8f, k)
         plusBtn.scaleX = 0.4f + 0.6f * grow; plusBtn.scaleY = 0.4f + 0.6f * grow
         plusBtn.alpha = grow

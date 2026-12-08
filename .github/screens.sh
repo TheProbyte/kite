@@ -113,7 +113,7 @@ if [ -n "${SHOTS:-}" ]; then
   crashes
   exit 0
 fi
-for s in first newtab newtab_rain newtab_snow page page_reading page_bar page_bar_room page_dark page_color menu link_menu reader this_site peek hide_pick pull private_tab carry_on address address_typed tabs tabs_big tabs_tinted tabs_rising tabs_rising_early tabs_rising_line tabs_pulling tabs_pile tabs_zooming tabs_grid tidy tidy_up groups group tabs_private favorites history settings settings_find settings_search settings_privacy settings_pages settings_look settings_feel settings_updates settings_help web_app download; do
+for s in first newtab newtab_rain newtab_snow page page_reading page_bar page_bar_room page_dark page_color menu link_menu reader this_site peek hide_pick pull private_tab carry_on address address_typed tabs tabs_big tabs_tinted tabs_rising tabs_rising_early tabs_rising_held tabs_rising_line tabs_pulling tabs_pile tabs_zooming tabs_grid tidy tidy_up groups group tabs_private favorites history settings settings_find settings_search settings_privacy settings_pages settings_look settings_feel settings_updates settings_help web_app download; do
   shot "$s"
 done
 low_shot settings

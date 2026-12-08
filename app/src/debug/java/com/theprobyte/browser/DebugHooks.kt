@@ -83,6 +83,7 @@ object DebugHooks {
             "tabs_pulling" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs { it.demoPull(0.45f) } }, 2500) }
             "tabs_rising" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.5f) }, 2500) }
             "tabs_rising_early" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.22f) }, 2500) }
+            "tabs_rising_held" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoHeldRising(0.15f) }, 2000) }
             "tabs_rising_line" -> {
                 tabs(0); val b = browser(a)
                 b.postDelayed({ b.demoMelt() }, 2000)

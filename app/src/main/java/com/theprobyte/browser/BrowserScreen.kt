@@ -1570,6 +1570,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             s.post { s.post { s.reveal(k) } }
         }
     }
+    /** A thumb resting on the address, then the swipe up starting from there. */
+    fun demoHeldRising(k: Float) {
+        Press.light(pill, pill.width * 0.55f, pill.height / 2f, true)
+        postDelayed({ Press.up(pill, pill.width * 0.55f, pill.height / 2f, false); demoRising(k) }, 700)
+    }
     fun demoMelt() = hideDock()
     fun demoReader() { Tabs.now?.let { reader(it) } }
     fun demoSite() { Tabs.now?.let { siteSheet(it) } }
