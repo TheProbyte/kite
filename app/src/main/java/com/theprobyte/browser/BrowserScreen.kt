@@ -1003,6 +1003,18 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (t != null && t.blank) load(t, url) else newTab(url)
     }
 
+    /** A site's icon on the home screen: its tab if one's open (else a new one), straight to the line, as an app. */
+    fun openApp(url: String) {
+        val site = Address.site(Address.host(url))
+        val i = Tabs.all.indexOfFirst { !it.isPrivate && !it.blank && Address.site(Address.host(it.url)) == site }
+        when {
+            i == Tabs.current -> {}
+            i >= 0 -> select(i)
+            else -> openOutside(url)
+        }
+        main.postDelayed({ hideDock() }, 320)
+    }
+
     /** Kite going to the background: the page rests, and what changed is kept. */
     fun paused() {
         if (Tabs.now?.keepRunning != true) shownWeb?.onPause()
@@ -1531,6 +1543,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             if (t.web != null) {
                 rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN, gap = true) { openInApp(t) })
                 if (Web.desktop(context, t)) rows.add(MenuPop.Row("Write it here", Glyphs.G.TYPE) { ComposerSheet.open(this, t) })
+                if (!t.isPrivate && WebApps.can(context)) rows.add(MenuPop.Row("Add to home screen", Glyphs.G.GRID) {
+                    if (!WebApps.add(context, t)) host.note("Your home screen can't take it")
+                })
                 rows.add(MenuPop.Row(if (t.keepRunning) "Let it rest when away" else "Keep running when away", Glyphs.G.CLOCK) {
                     val on = !t.keepRunning
                     KeepRunning.set(t, on, shownWeb)

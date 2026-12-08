@@ -358,13 +358,14 @@ class MainActivity : Activity() {
             Intent.ACTION_PROCESS_TEXT -> i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             else -> null
         }
+        val app = i.getBooleanExtra(WebApps.EXTRA, false)
         // Taken once: a later return to Kite (or a rotation) doesn't do it again.
         i.action = Intent.ACTION_MAIN
         val text = words?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val url = if (i.dataString == text && (text.startsWith("http://") || text.startsWith("https://"))) text
             else Address.resolve(text, Engines.at(KiteApp.prefs(this).engine)) ?: return
         popTo { it is BrowserScreen }
-        b.openOutside(url)
+        if (app) b.openApp(url) else b.openOutside(url)
     }
 
     fun home(): BrowserScreen? = stack.firstOrNull() as? BrowserScreen
