@@ -1071,7 +1071,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     // ---- What a page tells us ----
 
-    override fun progressed(t: Tab) { if (t === Tabs.now) { pill.set(t); sayLoading(t); readLine() } }
+    override fun progressed(t: Tab) {
+        if (t !== Tabs.now) return
+        pill.set(t); sayLoading(t); readLine()
+        // The tabs page's address follows the page loading under it too (and stops once it's in).
+        (host.top() as? TabsScreen)?.loading(t)
+    }
 
     /** The line's light while the page loads. */
     private fun sayLoading(t: Tab?) {
@@ -1092,7 +1097,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     override fun finished(t: Tab) {
-        if (t === Tabs.now) pullDone()
+        if (t === Tabs.now) { pullDone(); (host.top() as? TabsScreen)?.loading(t) }
         if (cover.tab === t) cover.fade()
         tidy(t)
         // Back after a restart: down to where it was read to, once.

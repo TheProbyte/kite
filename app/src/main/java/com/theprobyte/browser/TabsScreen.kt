@@ -607,6 +607,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         saySides()
     }
 
+    /** The tab you're on loading under the tabs page: its address here follows it, and stops once it's in. */
+    fun loading(t: Tab) { if (t === Tabs.now) address.set(t) }
+
     /** What the sides and the foot last showed: made again only when that changes, never on every close. */
     private var sidesFor = ""
     private var footFor = ""
