@@ -1577,6 +1577,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             val s = TabsScreen(host, this)
             s.reveal(k)
             host.push(s)
+            // Again once it's laid out, as a finger moving on would.
+            s.post { s.post { s.reveal(k) } }
         }
     }
     fun demoMelt() = hideDock()
