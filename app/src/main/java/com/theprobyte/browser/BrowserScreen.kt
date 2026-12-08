@@ -875,7 +875,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Kite going to the background: the page rests, and what changed is kept. */
     fun paused() {
         shownWeb?.onPause()
-        Tabs.save(context)
+        Tabs.saveNow(context)
         prefs.keepBlocked()
         CookieManager.getInstance().flush()
     }

@@ -116,7 +116,23 @@ object Tabs {
     }
 
     /** Writes the tabs down, in the background (temp file, then renamed). */
+    private val mainThread = android.os.Handler(android.os.Looper.getMainLooper())
+    private var saveCtx: Context? = null
+    private val saving = Runnable { saveCtx?.let { saveNow(it) } }
+
+    /**
+     * Keeps the tabs, a moment after the last change: a run of changes (a page loading, sliding through tabs) is
+     * written once, not once per change. [saveNow] when Kite goes to the background.
+     */
     fun save(ctx: Context) {
+        if (demo) return
+        saveCtx = ctx.applicationContext
+        mainThread.removeCallbacks(saving)
+        mainThread.postDelayed(saving, 400L)
+    }
+
+    fun saveNow(ctx: Context) {
+        mainThread.removeCallbacks(saving)
         if (demo) return
         val a = JSONArray()
         // Private tabs are never written down; where you are counts among the tabs that are.
