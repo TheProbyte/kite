@@ -39,26 +39,24 @@ object Groups {
 
     /** [t] dropped onto [onto]: into its group (a new one if it has none), placed after that group's last tab. */
     fun join(t: Tab, onto: Tab): Group {
+        val now = Tabs.now
         val g = onto.group ?: make().also { onto.group = it }
+        Tabs.all.remove(t)
+        Tabs.all.add(Tabs.all.indexOfLast { it.group === g } + 1, t)
         t.group = g
-        gather(g, after = onto)
+        gather(g)
+        Tabs.current = Tabs.all.indexOf(now).coerceAtLeast(0)
         return g
     }
 
-    /** [g]'s tabs side by side, where the first of them is (or after [after]), in the order they were. */
-    fun gather(g: Group, after: Tab? = null) {
+    /** [g]'s tabs side by side where the first of them is, in the order they were. */
+    fun gather(g: Group) {
         val now = Tabs.now
         val them = Tabs.all.filter { it.group === g }
         if (them.size < 2) return
-        val anchor = after?.takeIf { it.group === g } ?: them.first()
-        val rest = them.filter { it !== anchor }
+        val rest = them.drop(1)
         Tabs.all.removeAll(rest.toSet())
-        val at = Tabs.all.indexOf(anchor)
-        // Those that were before the anchor go before it; the rest after, in their order.
-        val before = rest.filter { them.indexOf(it) < them.indexOf(anchor) }
-        val after2 = rest.filter { them.indexOf(it) > them.indexOf(anchor) }
-        Tabs.all.addAll(at + 1, after2)
-        Tabs.all.addAll(at, before)
+        Tabs.all.addAll(Tabs.all.indexOf(them.first()) + 1, rest)
         Tabs.current = Tabs.all.indexOf(now).coerceAtLeast(0)
     }
 
