@@ -83,8 +83,17 @@ class Prefs(ctx: Context) {
 
     /** Trackers kept away, all time (the count on Settings' card). */
     var blockedAll: Long
-        get() = long("blockedAll", 0L)
-        set(v) = put("blockedAll", v)
+        get() = long("blockedAll", 0L) + blockedNew
+        set(v) { blockedNew = 0L; put("blockedAll", v) }
+
+    /** Trackers kept away since the count was last written: counted in memory, written when Kite is put away. */
+    private var blockedNew = 0L
+
+    /** One more tracker kept away (in memory: a busy page can keep dozens away a second). */
+    fun blockedOne() { blockedNew++ }
+
+    /** The trackers count written down (Kite put away). */
+    fun keepBlocked() { if (blockedNew > 0L) blockedAll = blockedAll }
 
     // ---- Look and feel (as in Notes) ----
 

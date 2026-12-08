@@ -787,6 +787,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun paused() {
         shownWeb?.onPause()
         Tabs.save(context)
+        prefs.keepBlocked()
         CookieManager.getInstance().flush()
     }
 
@@ -1020,7 +1021,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     override fun titled(t: Tab) { if (t === Tabs.now) sayTab() }
     override fun iconed(t: Tab) {}
     override fun blockedMore(t: Tab) {
-        prefs.blockedAll = prefs.blockedAll + 1
+        prefs.blockedOne()
     }
 
     /** With Settings › Look › Page's colour: the dock's glass and the line's fade in the page's own colour. */
