@@ -259,7 +259,10 @@ class MainActivity : Activity() {
         val ime = insets.getInsets(WindowInsets.Type.ime())
         val bottom = maxOf(bars.bottom, ime.bottom)
         barsNow.set(bars.left, bars.top, bars.right, bottom)
-        for (i in 0 until stage.childCount) (stage.getChildAt(i) as? Screen)?.let { fit(it) }
+        // While the keyboard slides, only the screen on top moves with it, frame by frame; the ones under it (the
+        // browser's page among them) are fitted once, when it has landed, so nothing under is laid out each frame.
+        if (imeMoving) top()?.let { fit(it) }
+        else for (i in 0 until stage.childCount) (stage.getChildAt(i) as? Screen)?.let { fit(it) }
         undo.bottomInset = bottom
     }
 
