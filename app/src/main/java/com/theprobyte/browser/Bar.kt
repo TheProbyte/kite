@@ -190,7 +190,8 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
                 val was = back.value
                 back.snap(0f); slide = was
                 vt?.recycle(); vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
-                Press.down(this, e.x, e.y, 0.97f)
+                // Lit under the thumb but never pressed in: it's where a swipe up for the tabs starts.
+                Press.down(this, e.x, e.y, 1f)
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> {
