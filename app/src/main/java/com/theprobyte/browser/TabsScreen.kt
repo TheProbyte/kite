@@ -87,7 +87,13 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private var inGroup: Group? = null
     private var outerScroll = 0f
 
+    /** The tab you're on, as its card: the page itself, live, from the browser's sharp picture (while it's frosted). */
+    private val liveNode: (Tab) -> android.graphics.RenderNode? = { t ->
+        if (browser.liveFor(t)) browser.sharpPicture()?.also { browser.pageRect(CardArt.Live.page) } else null
+    }
+
     init {
+        CardArt.Live.node = liveNode
         // Nothing of its own behind it: until it has come in, the page under it shows through.
         background = null
         addView(behind, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -403,6 +409,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     // Taken away before its shrinking finished (the stack's safety removal): the dock is the browser's again.
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        if (CardArt.Live.node === liveNode) CardArt.Live.node = { null }
         if (browser.handed && host.top() === browser) browser.handed = false
     }
 
@@ -1062,7 +1069,10 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 from.right + (to.right - from.right) * m, from.bottom + (to.bottom - from.bottom) * m)
             // Growing into its page: the page itself, live, fitted to the card's width (its foot cut off by the card
             // until it fills the screen); the picture under it only shows where the page hasn't drawn.
-            val node = if ((zoom && live) || shrinking) browser.sharpPicture() else null
+            // The card draws the tab you're on as its live page itself, so growing and shrinking are one picture changing
+            // size (cropped to the card, easing into the page's width), never a crossfade; else the browser's picture here.
+            val liveCard = (shrinking || zoom && live) && CardArt.Live.node(t) != null
+            val node = if (!liveCard && ((zoom && live) || shrinking)) browser.sharpPicture() else null
             // The page's own place: what the picture of it is drawn from.
             val pageR = if (zoom) to else from
             if (node != null && pageR.width() > 0f) {
@@ -1080,7 +1090,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             // Its page comes through the glass as it rises (from the dock it starts as glass alone); shrinking, the
             // live page gives way to its card's picture as it lands.
-            val seen = if (shrinking) (if (node == null) 1f else step(0.55f, 1f, kk)) else if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
+            val seen = if (liveCard) 1f else if (shrinking) (if (node == null) 1f else step(0.55f, 1f, kk)) else if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
             if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen)
             // The page's dock (or line) comes with it, at its foot and its width, so it's there as the page lands.
             val f = if (zoom) step(0.15f, 0.7f, kk) else 0f
@@ -1930,6 +1940,13 @@ class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) 
  */
 class CardArt(private val d: Float) {
 
+    /** The tab you're on as its live page: the tabs page says where the browser's sharp picture is, while it's over it. */
+    object Live {
+        /** The page's own place in the browser (what's drawn of the picture). */
+        val page = RectF()
+        var node: (Tab) -> android.graphics.RenderNode? = { null }
+    }
+
     private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1950,6 +1967,25 @@ class CardArt(private val d: Float) {
         clip.addRoundRect(r, radius, radius, Path.Direction.CW)
         c.save()
         c.clipPath(clip)
+        // The tab you're on, while the tabs are over it: its page itself, live (so the page shrinking into its card and
+        // the card are one picture, never a crossfade from the page to an older picture of it).
+        val live = if (a > 0.004f) Live.node(t) else null
+        if (live != null) {
+            val p = Live.page
+            val crop = max(r.width() / p.width(), r.height() / p.height())
+            val s = crop + (r.width() / p.width() - crop) * fit
+            fill.color = Retro.BG
+            if (a < 0.999f) c.saveLayerAlpha(r, (255 * a).toInt()) else c.save()
+            c.drawRect(r, fill)
+            c.translate(r.centerX() - p.width() * s / 2, r.top)
+            c.scale(s, s)
+            c.translate(-p.left, -p.top)
+            c.clipRect(p)
+            c.drawRenderNode(live)
+            c.restore()
+            c.restore()
+            return
+        }
         val b = pictureOf(t)
         var covered = false
         if (b != null && t.blank) {

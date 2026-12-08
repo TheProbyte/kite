@@ -709,6 +709,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Whether the dock is up (else the line). */
     val dockUp get() = dockShown && dock.visibility == View.VISIBLE
 
+    /**
+     * Whether [t]'s page is what's on the screen now, drawn and whole (not its picture over a page still being made):
+     * then its card can be the page itself, live, from the sharp picture.
+     */
+    fun liveFor(t: Tab): Boolean =
+        t === Tabs.now && !t.blank && shownWeb != null && shownWeb === t.web &&
+            t.web?.let { it.isLaidOut && it.contentHeight > 0 } == true && cover.visibility != View.VISIBLE
+
     /** Where the page is, for a tab to grow into. */
     fun pageRect(out: RectF) = out.set(stage.left.toFloat(), stage.top.toFloat(), stage.right.toFloat(), stage.bottom.toFloat())
 
