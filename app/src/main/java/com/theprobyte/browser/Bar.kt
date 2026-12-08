@@ -177,6 +177,8 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     private var downY = 0f
     private var sliding = false
     private var held = false
+    /** Held long enough for its menu: the rest of this touch is the menu's, never the dock's swipe. */
+    val holding get() = held
     private var vt: android.view.VelocityTracker? = null
     private val hold = Runnable { held = true; Buzz.buzz(this, Buzz.Kind.LONG); Press.up(this, downX, downY, false); onHold() }
 

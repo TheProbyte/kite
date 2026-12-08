@@ -447,6 +447,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 MotionEvent.ACTION_DOWN -> { start(e); riser.down(e) }
                 MotionEvent.ACTION_MOVE -> {
                     vt?.addMovement(e)
+                    // The address held for its menu keeps the touch: taken for the tabs, the menu flashed and went.
+                    if (pill.holding) return false
                     if (wantsDrag(e)) { dragging = true; dockRun?.cancel(); return true }
                     if (riser.wants(e)) { riser.begin(); return true }
                 }
