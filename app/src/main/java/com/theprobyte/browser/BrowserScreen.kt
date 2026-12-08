@@ -810,6 +810,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean {
         // A page draws in one place a frame: while the tabs' moving card is it, it's left out here.
         if (child === stage && pictureBehind() && cardHasPage?.invoke() == true) return false
+        // The fade under the status bar goes with the page in the card too (left here, it vanished as the card moved off).
+        if (child === topFade && pictureBehind() && cardHasPage?.invoke() == true) return false
         val drew = super.drawChild(c, child, time)
         if (child === stage && roomNow && roomPaint.color != 0) {
             c.drawRect(stage.left.toFloat(), stage.bottom + stage.translationY, stage.right.toFloat(), height.toFloat(), roomPaint)
@@ -843,8 +845,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             liveAt = now
             n.setPosition(0, 0, width, height)
             val c = n.beginRecording()
+            c.save()
             c.translate(stage.left + stage.translationX, stage.top + stage.translationY)
             stage.draw(c)
+            c.restore()
+            if (topFade.visibility == View.VISIBLE && topFade.height > 0) {
+                c.translate(topFade.left.toFloat(), topFade.top.toFloat())
+                topFade.draw(c)
+            }
             n.endRecording()
         }
         return n
