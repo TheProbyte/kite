@@ -80,6 +80,15 @@ class SiteSheet(private val browser: BrowserScreen, private val t: Tab) : Sheet(
                 close()
             })
         }
+        if (site.prompts.isNotEmpty()) {
+            val n = site.prompts.size
+            body.addView(Ui.row(context, "$n recent prompt${if (n == 1) "" else "s"} kept here", "From Write it here. Tap to forget ${if (n == 1) "it" else "them"}") {
+                val was = ArrayList(site.prompts)
+                site.prompts.clear(); keep()
+                browser.host.undo.show("Prompts forgotten") { site.prompts.addAll(was); keep() }
+                close()
+            })
+        }
         body.addView(HoldPill(context, "Hold to forget $name", Retro.BRICK, 900L, { browser.host.note(it) }) {
             Buzz.buzz(this, Buzz.Kind.CONFIRM)
             Sites.forget(context, host)

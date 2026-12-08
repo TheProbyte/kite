@@ -25,8 +25,10 @@ class Site(
     val hidden: MutableList<String> = ArrayList(),
     /** With Desktop site, the width it's laid out at (0: the usual, [Web.USUAL]). */
     var width: Int = 0,
+    /** What you wrote with Write it here, newest first ([ComposerSheet.MAX] at most). */
+    val prompts: MutableList<String> = ArrayList(),
 ) {
-    val plain get() = zoom == 0 && !desktop && cookies == null && allowed.isEmpty() && hidden.isEmpty() && width == 0
+    val plain get() = zoom == 0 && !desktop && cookies == null && allowed.isEmpty() && hidden.isEmpty() && width == 0 && prompts.isEmpty()
 
     fun json(): JSONObject = JSONObject().apply {
         if (zoom != 0) put("zoom", zoom)
@@ -35,12 +37,14 @@ class Site(
         if (allowed.isNotEmpty()) put("allowed", JSONArray(allowed.toList()))
         if (hidden.isNotEmpty()) put("hidden", JSONArray(hidden))
         if (width != 0) put("width", width)
+        if (prompts.isNotEmpty()) put("prompts", JSONArray(prompts))
     }
 
     companion object {
         fun from(o: JSONObject): Site {
             val s = Site(o.optInt("zoom", 0), o.optBoolean("desktop", false), if (o.has("cookies")) o.optBoolean("cookies") else null)
             s.width = o.optInt("width", 0).takeIf { it in Web.WIDTHS } ?: 0
+            o.optJSONArray("prompts")?.let { a -> for (i in 0 until minOf(a.length(), ComposerSheet.MAX)) a.optString(i).takeIf { it.isNotBlank() }?.let { s.prompts.add(it) } }
             o.optJSONArray("allowed")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { it in ASKS }?.let { s.allowed.add(it) } }
             o.optJSONArray("hidden")?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { Sites.safeSelector(it) }?.let { s.hidden.add(it) } }
             return s

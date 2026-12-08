@@ -204,12 +204,23 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         fitStage()
         (dock.layoutParams as LayoutParams).let { if (it.bottomMargin != b + (6 * d).toInt()) { it.bottomMargin = b + (6 * d).toInt(); dock.layoutParams = it } }
         // Typing into the page: the dock steps aside so the field shows over the keyboard.
-        if (typingInPage) { if (dockShown) { hideDock(); hidForTyping = !dockShown } }
+        if (typingInPage) { if (dockShown) { hideDock(); hidForTyping = !dockShown }; offerComposer() }
         else if (!ime && hidForTyping) { hidForTyping = false; showDock() }
         for (i in 0 until childCount) (getChildAt(i) as? Sheet)?.bars(b)
     }
 
     private fun dockRoom() = (80 * d).toInt()
+
+    /** The page last offered Write it here (once a page, the first time you type in it). */
+    private var composerFor: String? = null
+
+    /** Typing into a desktop page (a picture maker's prompt, small and under the keyboard): the pill offers more room. */
+    private fun offerComposer() {
+        val t = Tabs.now ?: return
+        if (t.blank || t.web == null || !Web.desktop(context, t) || composerFor == t.url || host.top() !== this) return
+        composerFor = t.url
+        host.undo.show("More room to write?", "Write it here", forMs = 6000L) { ComposerSheet.open(this, t) }
+    }
 
     /**
      * A page starts below the status bar; the new tab page reaches right up under it (and the camera), so its sky
@@ -1512,6 +1523,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             })
             if (t.web != null) {
                 rows.add(MenuPop.Row("Open in an app", Glyphs.G.OPEN, gap = true) { openInApp(t) })
+                if (Web.desktop(context, t)) rows.add(MenuPop.Row("Write it here", Glyphs.G.TYPE) { ComposerSheet.open(this, t) })
                 if (hasNotes()) rows.add(MenuPop.Row("Send to Notes", Glyphs.G.NOTE) { sendToNotes(t) })
                 rows.add(MenuPop.Row("Save as PDF", Glyphs.G.DOWNLOAD) { savePdf(t) })
             }
