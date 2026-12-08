@@ -2065,7 +2065,7 @@ class CardArt(private val d: Float) {
      * A group as one card, as in Edge: its first tabs in a square of four (a fourth with more than 4 says how many
      * more), on a wash of its colour, ringed in it.
      */
-    fun group(c: Canvas, g: Group, tabs: List<Tab>, r: RectF, radius: Float, a: Float = 1f) {
+    fun group(c: Canvas, g: Group, tabs: List<Tab>, r: RectF, radius: Float, a: Float = 1f, cells: Boolean = true) {
         val tone = g.tone
         fill.color = Retro.withAlpha(Retro.SHEET, a)
         c.drawRoundRect(r, radius, radius, fill)
@@ -2082,6 +2082,11 @@ class CardArt(private val d: Float) {
             val y = r.top + pad + (k / 2) * (h + gap)
             cell.set(x, y, x + w, y + h)
             when {
+                // Empty, with its tabs landing in it (a group closing): only its places, for them to land in.
+                !cells && k < tabs.size && !(k == 3 && more) -> {
+                    fill.color = Retro.withAlpha(Retro.INK, 0.04f * a)
+                    c.drawRoundRect(cell, cr, cr, fill)
+                }
                 k == 3 && more -> {
                     fill.color = Retro.withAlpha(Retro.CHIP, a)
                     c.drawRoundRect(cell, cr, cr, fill)
@@ -2264,5 +2269,16 @@ class CardArt(private val d: Float) {
         const val TINTED = 2
         /** Settings › Look › Card style. */
         var style = FROSTED
+
+        /** Where the [k]th of a group's 4 places sits in its card [r] (as [group] draws them), into [out]. */
+        fun cell(r: RectF, k: Int, radius: Float, out: RectF) {
+            val pad = r.width() * 0.055f
+            val gap = r.width() * 0.04f
+            val w = (r.width() - 2 * pad - gap) / 2
+            val h = (r.height() - 2 * pad - gap) / 2
+            val x = r.left + pad + (k % 2) * (w + gap)
+            val y = r.top + pad + (k / 2) * (h + gap)
+            out.set(x, y, x + w, y + h)
+        }
     }
 }

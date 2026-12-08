@@ -20,6 +20,8 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.PI
 
 /**
  * Every tab at once, two across, big enough to know each by its page, on one canvas. It comes out of the carousel
@@ -232,6 +234,7 @@ class TabGrid(ctx: Context) : View(ctx) {
     private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bodyMedium; textAlign = Paint.Align.CENTER; color = Retro.DIM; textSize = 12f * d }
     private val r = RectF()
     private val fc = RectF()
+    private val cellR = RectF()
     private val start = RectF()
     private val clock = Motion.Clock()
     /** The names cut to a card's width, once per width (not per frame). */
@@ -340,10 +343,12 @@ class TabGrid(ctx: Context) : View(ctx) {
             }
             // New to the list: it fades in (growing a little) as the rest glide.
             if (appearing.containsKey(t ?: PILE) && glide.value < 1f) {
-                // The card a group's tabs are shrinking back into comes as they arrive.
-                val k = if (t != null && ghostInto != null && t.group === ghostInto) step(0.3f, 0.9f, glide.value) else glide.value.coerceIn(0f, 1f)
+                // The card a group's tabs are going back into is there from the start, where it rests, empty: each tab
+                // lands in its own place in it.
+                val into = t != null && ghostInto != null && t.group === ghostInto
+                val k = if (into) step(0f, 0.35f, glide.value) else glide.value.coerceIn(0f, 1f)
                 a *= k
-                val sc = 0.94f + 0.06f * k
+                val sc = if (into) 1f else 0.94f + 0.06f * k
                 val cx = r.centerX(); val cy = r.centerY()
                 r.set(cx - r.width() / 2 * sc, cy - r.height() / 2 * sc, cx + r.width() / 2 * sc, cy + r.height() / 2 * sc)
             }
@@ -354,7 +359,7 @@ class TabGrid(ctx: Context) : View(ctx) {
                 r.set(cx - r.width() / 2 * sc, cy - r.height() / 2 * sc, cx + r.width() / 2 * sc, cy + r.height() / 2 * sc)
             }
             if (a <= 0.01f) continue
-            card(c, t, r, a)
+            card(c, t, r, a, hollow = t != null && ghostInto != null && t.group === ghostInto && glide.value < 1f)
             if (t != null && t === joinOn && joinK.value > 0.01f) {
                 joinRing.alpha = (255 * joinK.value.coerceIn(0f, 1f) * a).toInt()
                 c.drawRoundRect(r, 16 * d, 16 * d, joinRing)
@@ -409,29 +414,49 @@ class TabGrid(ctx: Context) : View(ctx) {
         val into = ghostInto
         val target = if (into != null) items.indexOfFirst { it?.group === into } else -1
         if (target >= 0) rectOf(target, fc)
-        for (gh in ghosts) {
+        val order = into?.let { groupTabs[it] }
+        val radius = 16 * d
+        for ((n, gh) in ghosts.withIndex()) {
             val f = gh.from
+            val a: Float
+            val rad: Float
             if (target >= 0) {
-                r.set(f.left + (fc.left - f.left) * k, f.top + (fc.top - f.top) * k, f.right + (fc.right - f.right) * k, f.bottom + (fc.bottom - f.bottom) * k)
+                // Each tab to its own place in its group's card (the first 3, or 4, each a quarter of it; the rest into
+                // the corner that counts them), a beat after the one before, easing in as it lands.
+                val at = order?.indexOf(gh.t) ?: -1
+                val more = (order?.size ?: 0) > 4
+                val cellN = when { at < 0 -> 3; more && at >= 3 -> 3; else -> at.coerceAtMost(3) }
+                CardArt.cell(fc, cellN, radius, cellR)
+                val q = step(0.04f * min(n, 5), 0.7f + 0.04f * min(n, 5), k)
+                // A little arc on the way, so they read as gathered up rather than slid.
+                val lift = sin(q * PI.toFloat()) * 18 * d
+                r.set(f.left + (cellR.left - f.left) * q, f.top + (cellR.top - f.top) * q - lift,
+                    f.right + (cellR.right - f.right) * q, f.bottom + (cellR.bottom - f.bottom) * q - lift)
+                rad = radius + (radius * 0.55f - radius) * q
+                // Those that land where the card shows them stay whole (the card is drawn empty under them till the end);
+                // the rest go into the count's corner and fade as they reach it.
+                val shown = at in 0..3 && !(more && at == 3)
+                a = if (shown) 1f else 1f - step(0.5f, 0.95f, q)
             } else {
                 val sc = 1f - 0.05f * k
                 r.set(f.centerX() - f.width() / 2 * sc, f.centerY() - f.height() / 2 * sc, f.centerX() + f.width() / 2 * sc, f.centerY() + f.height() / 2 * sc)
+                rad = radius
+                a = 1f - step(0f, 0.6f, k)
             }
-            val a = if (target >= 0) 1f - step(0.45f, 1f, k) else 1f - step(0f, 0.6f, k)
             if (a <= 0.01f) continue
             val g = gh.group
-            if (g != null) art.group(c, g, gh.tabs ?: listOf(gh.t), r, 16 * d, a)
-            else { art.draw(c, gh.t, r, 16 * d, 0f, a); art.rim(c, gh.t, r, 16 * d, a) }
+            if (g != null) art.group(c, g, gh.tabs ?: listOf(gh.t), r, rad, a)
+            else { art.draw(c, gh.t, r, rad, 0f, a); if (target < 0) art.rim(c, gh.t, r, rad, a) }
         }
     }
 
-    private fun card(c: Canvas, t: Tab?, r: RectF, a: Float, plain: Boolean = false) {
+    private fun card(c: Canvas, t: Tab?, r: RectF, a: Float, plain: Boolean = false, hollow: Boolean = false) {
         val radius = 16 * d
         // Only the pile fades through a layer (its parts overlap); a card fades as it's drawn.
         val save = if (a < 1f && t == null) c.saveLayerAlpha(r.left - 3 * d, r.top - 3 * d, r.right + 3 * d, r.bottom + 3 * d, (255 * a).toInt()) else -1
         val g = t?.group
         if (t != null && g != null && !plain && grouped) {
-            art.group(c, g, groupTabs[g] ?: listOf(t), r, radius, a)
+            art.group(c, g, groupTabs[g] ?: listOf(t), r, radius, a, cells = !hollow)
             if (Tabs.now?.group === g) { ring.alpha = (255 * a).toInt(); c.drawRoundRect(r, radius, radius, ring) }
         } else if (t == null) {
             // Last week's tabs, folded: their count on glass.
