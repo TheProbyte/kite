@@ -73,28 +73,101 @@ object Motion {
         run(parent, s, { k -> v.alpha = k.coerceIn(0f, 1f) }, { parent.overlay.remove(v); v.alpha = 1f })
     }
 
-    private class Shown(val s: Spring) { var run: Runner? = null }
+    private class Shown(var s: Spring) { var run: Runner? = null }
     private val showing = java.util.WeakHashMap<View, Shown>()
 
     /**
      * Shows or hides [v] on the house springs, carrying on from wherever it is: it rises [lift] into
      * place as it fades in, and sinks a little as it fades out, then is GONE. A quick show-hide-show
-     * never jumps.
+     * never jumps. [after] holds a showing back a moment, [quick] lets a hiding go fast (together: one
+     * thing fading through to another, never both half there), and [grow] has it come in from a little smaller.
      */
-    fun show(v: View, on: Boolean, lift: Float = 10f) {
+    fun show(v: View, on: Boolean, lift: Float = 10f, after: Long = 0L, quick: Boolean = false, grow: Float = 0f) {
         val d = v.resources.displayMetrics.density
         val q = showing.getOrPut(v) { Shown(text(if (v.visibility == View.VISIBLE) v.alpha else 0f)) }
         q.run?.cancel()
         if (on && v.visibility != View.VISIBLE) q.s.snap(0f)
+        // Going quickly: the same place and speed, on the leaving spring.
+        if (!on && quick) q.s = leave(q.s.value).also { it.snap(q.s.value, q.s.speed) }
+        else if (on && q.s.target != 1f) q.s = text(q.s.value).also { it.snap(q.s.value, q.s.speed) }
         if (on) v.visibility = View.VISIBLE
-        q.s.to(if (on) 1f else 0f)
+        // The page it's on draws the glass under its buttons: told each frame, or the glass keeps the old
+        // buttons' outlines a few frames (a fading view alone doesn't redraw what's around it).
+        val page = generateSequence(v.parent) { it.parent }.firstOrNull { it is Page } as? View
         val frame: (Float) -> Unit = { k ->
             val c = k.coerceIn(0f, 1f)
-            v.alpha = c
+            // Going quickly, it's gone before the spring's last stretch (no faint outline under what comes in).
+            v.alpha = if (!on && quick) ((c - 0.15f) / 0.85f).coerceAtLeast(0f) else c
             v.translationY = lift * d * (1f - c) * (if (on) 1f else 0.7f)
+            if (grow > 0f) { val sc = 1f - grow * (1f - c); v.scaleX = sc; v.scaleY = sc }
+            page?.invalidate()
         }
         if (!this.on) { q.s.snap(if (on) 1f else 0f); frame(q.s.value); if (!on) v.visibility = View.GONE; return }
-        q.run = run(v, q.s, frame) { q.run = null; if (!on) v.visibility = View.GONE }
+        val clock = Clock()
+        q.s.to(if (on) 1f else 0f, if (on) after else 0L, clock.nowMs)
+        // Fading through, the row is drawn once into a layer and only that layer fades and moves.
+        val layered = (quick || after > 0L || grow > 0f) && v is android.view.ViewGroup
+        if (layered && v.layerType != View.LAYER_TYPE_HARDWARE) v.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        q.run = run(v, q.s, frame) {
+            q.run = null
+            if (layered) v.setLayerType(View.LAYER_TYPE_NONE, null)
+            if (!on) v.visibility = View.GONE
+        }
+    }
+
+    /** Words on their way out, and what they'll say once they're gone. */
+    private class Telling(var change: (() -> Unit)?) { var run: Runner? = null }
+    private val telling = java.util.WeakHashMap<View, Telling>()
+
+    /**
+     * Words changing in place ([change] sets them): they dip out quickly and come back as the new ones, rather
+     * than popping. A change while one is under way just changes them: still on their way out, they come back
+     * saying the newest; already coming back, they carry on from where they are.
+     */
+    fun retell(views: List<View>, change: () -> Unit) {
+        val first = views.firstOrNull()
+        if (first == null || !on || views.none { it.isShown }) {
+            if (first != null) told(first, views)
+            change()
+            return
+        }
+        val t = telling[first]
+        if (t != null) {
+            // Still going out: both changes are made when they're gone, in the order they were asked for.
+            val before = t.change
+            if (before != null) t.change = { before(); change() } else change()
+            return
+        }
+        for (v in views) v.animate().cancel()
+        val now = Telling(change)
+        telling[first] = now
+        // Taken off the screen part way: the words are simply the new ones, in full.
+        val gone = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) { v.removeOnAttachStateChangeListener(this); told(v, views) }
+        }
+        first.addOnAttachStateChangeListener(gone)
+        val s = leave(first.alpha)
+        s.to(0f)
+        now.run = run(first, s, { k -> for (v in views) v.alpha = k.coerceIn(0f, 1f) }) {
+            now.change?.invoke()
+            now.change = null
+            val b = text(0f)
+            b.to(1f)
+            now.run = run(first, b, { k -> for (v in views) v.alpha = k.coerceIn(0f, 1f) }) {
+                first.removeOnAttachStateChangeListener(gone)
+                telling.remove(first)
+            }
+        }
+    }
+
+    /** Ends a [retell] under way on [first] at once: the words changed and showing in full. */
+    private fun told(first: View, views: List<View>) {
+        val t = telling.remove(first) ?: return
+        t.run?.cancel()
+        t.change?.invoke()
+        t.change = null
+        for (v in views) v.alpha = 1f
     }
 
     /** [v] shown or hidden at once, with what [show] remembers about it put right too (so the next show fades). */
@@ -102,6 +175,8 @@ object Motion {
         showing[v]?.let { q -> q.run?.cancel(); q.run = null; q.s.snap(if (on) 1f else 0f) }
         v.alpha = if (on) 1f else 0f
         v.translationY = 0f
+        v.scaleX = 1f; v.scaleY = 1f
+        if (v.layerType == View.LAYER_TYPE_HARDWARE) v.setLayerType(View.LAYER_TYPE_NONE, null)
         v.visibility = if (on) View.VISIBLE else View.GONE
     }
 

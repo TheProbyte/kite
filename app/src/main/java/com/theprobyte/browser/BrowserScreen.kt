@@ -134,13 +134,16 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         bar.addView(menuButton)
         // Tap for the menu, or hold and slide onto a choice and let go there.
         Hold.attach(menuButton, tap = true) { _, _ -> menu() }
-        dock.addView(bar, Ui.lp())
+        // The dock's rows share one place, so one fades through to the next rather than the dock jumping between them.
+        val rows = FrameLayout(context)
+        rows.addView(bar, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
         buildFind()
-        dock.addView(findRow, Ui.lp())
+        rows.addView(findRow, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
         findRow.visibility = View.GONE
         buildPick()
-        dock.addView(pickRow, Ui.lp())
+        rows.addView(pickRow, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
         pickRow.visibility = View.GONE
+        dock.addView(rows, Ui.lp())
         line.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); showDock() }
         // A swipe up from the line brings the tabs up, as from the dock.
         line.setOnTouchListener { v, e -> riser.onLine(v, e) }
@@ -282,7 +285,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private fun canMelt(): Boolean {
         val t = Tabs.now ?: return false
-        return dockShown && melts() && t.progress >= 100 && findRow.visibility != View.VISIBLE && pickRow.visibility != View.VISIBLE && full.visibility != View.VISIBLE
+        return dockShown && melts() && t.progress >= 100 && !finding && !picking && full.visibility != View.VISIBLE
     }
 
     /** A few seconds after the dock comes up (and nothing's touched it), it melts. */
@@ -295,7 +298,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         main.removeCallbacks(meltLater)
         val typing = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         if (!dockShown || !(melts() || typing && Tabs.now?.blank == false)) return
-        if (findRow.visibility == View.VISIBLE || pickRow.visibility == View.VISIBLE) return
+        if (finding || picking) return
         dockShown = false
         moveDock(1f, speed)
     }
@@ -404,7 +407,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
         private fun wantsDrag(e: MotionEvent): Boolean {
             val dy = e.rawY - y0
-            return melts() && findRow.visibility != View.VISIBLE && dy > slop && dy > abs(e.rawX - x0) * 1.2f
+            return melts() && !finding && dy > slop && dy > abs(e.rawX - x0) * 1.2f
         }
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
@@ -489,7 +492,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
         fun wants(e: MotionEvent): Boolean {
             if (active || host.top() !== this@BrowserScreen) return false
-            if (findRow.visibility == View.VISIBLE || pickRow.visibility == View.VISIBLE || full.visibility == View.VISIBLE) return false
+            if (finding || picking || full.visibility == View.VISIBLE) return false
             val up = y0 - e.rawY
             return up > slop && up > abs(e.rawX - x0) * 1.2f
         }
@@ -1016,8 +1019,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     override fun onBack(): Boolean {
         if (full.visibility == View.VISIBLE) { fullScreenEnds(); return true }
-        if (findRow.visibility == View.VISIBLE) { endFind(); return true }
-        if (pickRow.visibility == View.VISIBLE) { endPick(); return true }
+        if (finding) { endFind(); return true }
+        if (picking) { endPick(); return true }
         val t = Tabs.now ?: return false
         val w = t.web
         if (!t.blank && w != null && w.canGoBack()) { w.goBack(); return true }
@@ -1057,7 +1060,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
     override fun started(t: Tab) {
         t.web?.let { Web.apply(it, t, prefs) }
-        if (pickRow.visibility == View.VISIBLE && t === Tabs.now) endPick()
+        if (picking && t === Tabs.now) endPick()
         if (t !== Tabs.now) return
         topFade.tone = 0
         lightBars(0)
@@ -1470,18 +1473,18 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Hide something: taps on the page light what's under them (and don't follow links) until Hide or the cross. */
     fun startPick() {
         val w = shownWeb ?: return
-        if (findRow.visibility == View.VISIBLE) endFind()
+        if (finding) endFind()
         w.evaluateJavascript(PageTidy.PICK, null)
         showDock()
         main.removeCallbacks(meltLater)
-        bar.visibility = View.GONE
-        Motion.show(pickRow, true)
+        picking = true
+        rowTo(pickRow)
     }
 
     private fun endPick() {
         shownWeb?.evaluateJavascript("window.__kitePick&&window.__kitePick.end()", null)
-        pickRow.visibility = View.GONE
-        Motion.show(bar, true)
+        picking = false
+        rowTo(bar)
         meltSoon()
     }
 
@@ -1682,8 +1685,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val w = shownWeb ?: return
         w.setFindListener { at, count, done -> if (done) findCount.text = if (count == 0) "None" else "${at + 1} of $count" }
         showDock()
-        bar.visibility = View.GONE
-        Motion.show(findRow, true)
+        finding = true
+        rowTo(findRow)
         host.showKeyboard(findField)
     }
 
@@ -1691,8 +1694,18 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         shownWeb?.clearMatches()
         findField.setText("")
         host.hideKeyboard()
-        findRow.visibility = View.GONE
-        Motion.show(bar, true)
+        finding = false
+        rowTo(bar)
+    }
+
+    /** Finding on the page, or picking something on it to hide: the dock shows that row (and doesn't melt). */
+    private var finding = false
+    private var picking = false
+
+    /** The dock's row [to] fades in a beat after the one showing goes quickly, in the same place. */
+    private fun rowTo(to: View) {
+        for (r in arrayOf(bar, findRow, pickRow)) if (r !== to && r.visibility == View.VISIBLE) Motion.show(r, false, quick = true)
+        Motion.show(to, true, lift = 8f, after = 90L, grow = 0.04f)
     }
 
     override fun onDetachedFromWindow() {
