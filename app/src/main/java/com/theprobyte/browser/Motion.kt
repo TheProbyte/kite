@@ -184,17 +184,21 @@ object Motion {
      * Frame timing for Canvas views: seconds since the last frame, kept sane after a pause, and
      * following the phone's animation speed, so springs slow down, speed up or land at once with it.
      */
+    /**
+     * Time for one thing moving. Read inside a frame, it's that frame's own time (when it will show), not the
+     * moment the code happens to run, so a frame drawn late still moves things by exactly a frame.
+     */
     class Clock {
         private var last = 0L
         fun dt(): Float {
-            val now = System.nanoTime()
-            val dt = if (last == 0L) 1f / 60f else ((now - last) / 1e9f).coerceIn(0f, 0.05f)
+            val now = android.view.animation.AnimationUtils.currentAnimationTimeMillis()
+            val dt = if (last == 0L) 1f / 60f else ((now - last) / 1000f).coerceIn(0f, 0.05f)
             last = now
             val s = scale
             return if (s <= 0f) 1f else dt / s
         }
         fun rest() { last = 0L }
-        val nowMs get() = System.nanoTime() / 1_000_000
+        val nowMs get() = android.view.animation.AnimationUtils.currentAnimationTimeMillis()
     }
 
     /**
@@ -231,7 +235,7 @@ object Motion {
 
     /** New content rises into place: each view comes up 18dp and fades in on the sheet spring, 34ms after the one before. */
     fun enter(views: List<View>, step: Long = 46L, startDelay: Long = 0L) {
-        val now = System.nanoTime() / 1_000_000
+        val now = android.view.animation.AnimationUtils.currentAnimationTimeMillis()
         for ((i, v) in views.withIndex()) {
             val d = v.resources.displayMetrics.density
             v.alpha = 0f
