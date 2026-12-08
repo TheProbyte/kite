@@ -691,11 +691,15 @@ object Press {
      */
     fun down(v: View, x: Float, y: Float, scale: Float) {
         waiting.remove(v)?.let { v.removeCallbacks(it) }
+        downs[v] = floatArrayOf(x, y)
         scales[v] = scale
         val r = Runnable { waiting.remove(v); Motion.squeeze(v, scale); light(v, x, y, true) }
         waiting[v] = r
         v.postDelayed(r, WAIT_MS)
     }
+
+    /** Where each finger came down, so one that starts moving before its press shows never lights. */
+    private val downs = java.util.WeakHashMap<View, FloatArray>()
 
     /** How far each view presses in, so a quick tap can play its release from there. */
     private val scales = java.util.WeakHashMap<View, Float>()
@@ -756,8 +760,17 @@ object Press {
         lightOf(v)?.let { it.k = 0f; v.invalidate() }
     }
 
-    /** The light follows the thumb while it stays down. */
+    /**
+     * The light follows the thumb while it stays down. A finger already moving off before its press has shown (the
+     * start of a swipe, still inside the slop) lights nothing: lit just as the swipe began, it flashed on and away.
+     */
     fun follow(v: View, x: Float, y: Float) {
+        waiting[v]?.let { r ->
+            val at = downs[v]
+            val quarter = 3f * v.resources.displayMetrics.density
+            if (at != null && Math.hypot((x - at[0]).toDouble(), (y - at[1]).toDouble()) > quarter) { waiting.remove(v); v.removeCallbacks(r) }
+            return
+        }
         val l = lightOf(v) ?: return
         if (l.k <= 0f || (l.x == x && l.y == y)) return
         l.x = x

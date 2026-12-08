@@ -194,6 +194,7 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
             MotionEvent.ACTION_MOVE -> {
                 if (held) return true
                 vt?.addMovement(e)
+                Press.follow(this, e.x, e.y)
                 val dx = e.x - downX
                 if (!sliding && abs(dx) > slop && abs(dx) > abs(e.y - downY)) {
                     sliding = true
