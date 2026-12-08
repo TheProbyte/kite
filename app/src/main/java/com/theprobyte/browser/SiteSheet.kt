@@ -54,6 +54,8 @@ class SiteSheet(private val browser: BrowserScreen, private val t: Tab) : Sheet(
         body.addView(Ui.row(context, "Desktop site", "Always ask $name for the computer's version",
             Toggle(context, site.desktop) { v -> site.desktop = v; keep(); reloadOnClose = true; widthRow.visibility = if (v || t.desktop) View.VISIBLE else View.GONE }))
         body.addView(widthRow)
+        if (prefs.hideDock) body.addView(Ui.row(context, "Room for its bar", "For a bar at the foot of $name that sits under the line: its page ends just above it",
+            Toggle(context, site.room) { v -> site.room = v; keep(); browser.fitStage() }))
         body.addView(Ui.row(context, "Other sites' cookies", "Some sign-ins need them. ${if (prefs.thirdPartyCookies) "On" else "Off"} everywhere else",
             Toggle(context, site.cookies ?: prefs.thirdPartyCookies) { v -> site.cookies = if (v == prefs.thirdPartyCookies) null else v; keep(); reloadOnClose = true }))
         if (site.allowed.isNotEmpty()) {

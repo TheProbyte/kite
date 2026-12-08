@@ -75,8 +75,9 @@ habits. Read this before changing anything.
   says the screen isn't touched. Hovering on a desktop page (`KiteWeb.hovers`: a finger resting `HOVER_MS`) is Android's
   own mouse events, no script.
 - A site's own bar at the foot of the screen sits above the line: the page is told the line is a safe area
-  (`KiteWeb.foot`, given as the navigation bar's inset), which only sites made for it (`viewport-fit=cover`) use; others
-  run on under the line as before.
+  (`KiteWeb.foot`, given as the navigation bar's inset), which only sites made for it (`viewport-fit=cover`) and WebViews that pass it on use; others
+  run on under the line as before. This site › Room for its bar (`Site.room`) is the sure way: that one site's page ends
+  just above the line (`fitStage`).
 - Keep running when away (`KeepRunning`, the address's hold) is memory only and asked for each time: that tab's page
   isn't paused, and with Kite in the background a foreground service (`RunningService`, special use) shows a
   notification naming it (a private tab only as "a private tab") with Stop. Nothing else runs Kite in the background.

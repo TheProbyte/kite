@@ -286,16 +286,19 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
      * Where the page ends: above the line's strip, so nothing is ever under the line (the dock covers a sliver
      * only while it's up); above the whole dock when it never melts; the new tab page runs under the dock.
      */
-    private fun fitStage() {
+    fun fitStage() {
         val t = Tabs.now
+        // This site › Room for its bar: this one site's page ends just above the line.
+        val room = t != null && !t.blank && prefs.hideDock && Sites.of(context, Address.host(t.url)).room
         val reserve = when {
             t == null || t.blank -> 0
+            room -> lineRoom + fadeRoom / 3
             // The page runs on under the line, which is a soft fade with the site's name, not a strip of its own.
             prefs.hideDock -> 0
             else -> (if (dock.height > 0) dock.height else (72 * d).toInt()) + (12 * d).toInt()
         }
         // A page that melts and the new tab page run on under the navigation bar too (the line's fade is over it).
-        val foot = if (t == null || t.blank || prefs.hideDock) 0 else bottom + reserve
+        val foot = if (t == null || t.blank || prefs.hideDock && !room) 0 else bottom + reserve
         (stage.layoutParams as LayoutParams).let { if (it.bottomMargin != foot) { it.bottomMargin = foot; stage.layoutParams = it } }
         val show = melts()
         // Running on under the line, the page is told the line is there (its safe area), for sites with a bar at the foot.
@@ -1276,6 +1279,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         topFade.tone = 0
         lightBars(0)
         sayTab()
+        fitStage()
     }
     override fun painted(t: Tab) {
         if (t === Tabs.now) pullDone()
