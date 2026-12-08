@@ -55,6 +55,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Over the status bar: the page's own colour (its theme-color) while the page sits below it, a soft fade once it's under it. */
     private val topFade = TopFade(context)
     private val stage = FrameLayout(context)
+    /** A tab's picture from last time, over its page while the page is made and draws itself. */
+    private val cover = Cover(context)
     val newTab = NewTabPage(context, this)
     private val dock = DockBox()
     /** The thin line the dock melts into while you read. */
@@ -113,6 +115,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (prefs.privateSites.isNotEmpty()) Private.forgetAll(context)
         background = Backdrop()
         addView(stage, LayoutParams(Ui.MATCH, Ui.MATCH))
+        stage.addView(cover, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         addView(spot, LayoutParams(1, 1))
 
         // The dock: glass from edge to edge, its row above the navigation bar.
@@ -696,13 +699,22 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     // ---- Tabs ----
 
     /** Shows [t]: its page (made the first time), or the new tab page. */
-    fun show(t: Tab?, animate: Boolean = true, from: Int = 0) {
+    /**
+     * Shows [t]. With [later], a tab whose page isn't made yet shows as its picture and its page is made only once
+     * asked ([wake]: a card has finished growing into it), so building it never costs a frame of the growing.
+     */
+    fun show(t: Tab?, animate: Boolean = true, from: Int = 0, later: Boolean = false) {
         t ?: return
         val now = System.currentTimeMillis()
         shownWeb?.let { w -> Tabs.all.firstOrNull { it.web === w && it !== t }?.seenAt = now }
         t.seenAt = now
         val old = shownWeb
-        val web = if (t.blank) null else (t.web ?: makeWeb(t))
+        val fresh = !t.blank && t.web == null
+        if (waiting !== t) waiting = null
+        if (fresh && later) waiting = t
+        // A page made afresh shows its picture from last time until it has drawn itself.
+        if (fresh) cover.show(t) else if (cover.tab !== t) cover.gone()
+        val web = if (t.blank || (fresh && later)) null else (t.web ?: makeWeb(t))
         if (old !== web) {
             // Only the page on screen draws ahead of where you are (smoother quick scrolling); the rest keep no extra.
             old?.let { it.settings.offscreenPreRaster = false; it.onPause(); stage.removeView(it) }
@@ -735,6 +747,16 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (dockShown) meltSoon()
         readLine()
         Tabs.save(context)
+    }
+
+    /** A tab shown as its picture, its page still to be made ([show] with later). */
+    private var waiting: Tab? = null
+
+    /** The page of the tab shown as its picture is made now (a frame after the card landed). */
+    fun wake() {
+        val t = waiting ?: return
+        waiting = null
+        if (t === Tabs.now && t.web == null) show(t, animate = false)
     }
 
     private fun makeWeb(t: Tab, loadNow: Boolean = true): WebView {
@@ -824,11 +846,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         return if (last >= 0) last + 1 else at
     }
 
-    fun select(i: Int, from: Int = 0) {
+    fun select(i: Int, from: Int = 0, later: Boolean = false) {
         if (i !in Tabs.all.indices) return
         thumbNow()
         Tabs.current = i
-        show(Tabs.all[i], from = from)
+        show(Tabs.all[i], from = from, later = later)
     }
 
     /**
@@ -993,7 +1015,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         lightBars(0)
         sayTab()
     }
+    override fun painted(t: Tab) {
+        // Its picture goes once the page has drawn (a page going back down to where it was read, once it's there).
+        if (cover.tab === t && !t.resume) cover.fade()
+    }
+
     override fun finished(t: Tab) {
+        if (cover.tab === t) cover.fade()
         tidy(t)
         // Back after a restart: down to where it was read to, once.
         if (t.resume) {
@@ -1575,5 +1603,64 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         Tabs.save(context)
+    }
+}
+
+/**
+ * A tab's picture from last time over its page while the page is made and draws itself, laid as the card that grew
+ * into it last drew it (across the top, fitting the width), so nothing moves as the card hands over; it fades once
+ * the page has drawn ([fade]), or goes at once for another tab ([gone]). Never the blank dark of a page not yet drawn.
+ */
+private class Cover(ctx: android.content.Context) : View(ctx) {
+    var tab: Tab? = null
+        private set
+    private var pic: android.graphics.Bitmap? = null
+    private val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    private val under = android.graphics.Paint().apply { color = Retro.SHEET }
+    private val dst = RectF()
+    private var run: Motion.Runner? = null
+    private val giveUp = Runnable { fade() }
+
+    init { visibility = GONE; isClickable = false }
+
+    /** Over [t]'s page as it's made, if there's a picture of it (else the page shows as it comes). */
+    fun show(t: Tab) {
+        run?.cancel(); run = null
+        removeCallbacks(giveUp)
+        val b = t.thumb ?: t.shot
+        if (b == null || t.blank) { gone(); return }
+        tab = t
+        pic = b
+        alpha = 1f
+        visibility = VISIBLE
+        invalidate()
+        // A page that never says it has drawn (an error, no connection) still shows after a while.
+        postDelayed(giveUp, 8000L)
+    }
+
+    /** Fades away over the page now drawn under it. */
+    fun fade() {
+        if (visibility != VISIBLE || run != null) return
+        removeCallbacks(giveUp)
+        val s = Motion.text(1f)
+        s.to(0f)
+        run = Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f) }) { run = null; gone() }
+    }
+
+    /** Gone at once (another tab is shown). */
+    fun gone() {
+        run?.cancel(); run = null
+        removeCallbacks(giveUp)
+        tab = null
+        pic = null
+        visibility = GONE
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val b = pic ?: return
+        val s = width.toFloat() / b.width
+        dst.set(0f, 0f, width.toFloat(), b.height * s)
+        if (dst.bottom < height) c.drawRect(0f, dst.bottom, width.toFloat(), height.toFloat(), under)
+        c.drawBitmap(b, null, dst, paint)
     }
 }

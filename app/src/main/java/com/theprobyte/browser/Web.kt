@@ -25,6 +25,8 @@ interface WebHost {
     fun progressed(t: Tab)
     fun started(t: Tab)
     fun finished(t: Tab)
+    /** The page has drawn its first picture of itself. */
+    fun painted(t: Tab) {}
     fun titled(t: Tab)
     fun iconed(t: Tab)
     fun blockedMore(t: Tab)
@@ -204,6 +206,7 @@ object Web {
             override fun onPageCommitVisible(view: WebView, url: String) {
                 // As early as the page can be reached: a computer's width for Desktop site.
                 if (desktop(view.context, t, url)) view.evaluateJavascript(WIDE, null)
+                host.painted(t)
             }
 
             override fun onPageFinished(view: WebView, url: String) {

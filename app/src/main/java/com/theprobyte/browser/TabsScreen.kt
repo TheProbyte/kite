@@ -256,7 +256,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         zoomFrom(t, r, v)
         opening = t
         openSpeed = 0f
-        browser.select(Tabs.all.indexOf(t))
+        // A page not made yet is made once the card has landed, never in the middle of its growing.
+        browser.select(Tabs.all.indexOf(t), later = !morph.live)
         host.pop()
     }
 
@@ -302,6 +303,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         behind.alpha = 0f
         browser.frost = 0f
         browser.lift(0f)
+        // The page of a tab that wasn't loaded is made a frame later, under its picture.
+        browser.post { browser.wake() }
         if (morph.live) {
             morph.on = false
             morph.invalidate()
@@ -325,7 +328,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         pullRun?.cancel(); pullRun = null
         zoomFrom(t, r, ride)
         pullWas = Tabs.now
-        if (t !== Tabs.now) browser.select(Tabs.all.indexOf(t))
+        if (t !== Tabs.now) browser.select(Tabs.all.indexOf(t), later = !morph.live)
         return true
     }
 
@@ -361,7 +364,11 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         // Eased all the way in: never past the page and back.
         s.snap(from, openSpeed.coerceIn(0f, 18f * (1f - from)))
         s.to(1f)
-        Motion.run(this, s, { z -> zoomAt(z) }) { landed(done) }
+        // Landed as soon as it looks it (the spring's last thousandth is still settling), so the page answers at once.
+        var down = false
+        var run: Motion.Runner? = null
+        val land = { if (!down) { down = true; run?.cancel(); landed(done) } }
+        run = Motion.run(this, s, { z -> if (z >= 0.996f) land() else zoomAt(z) }) { land() }
     }
 
     override fun backPull(p: Float, fromLeft: Boolean) { if (gridK == 0f && opening == null) { openRun?.cancel(); reveal(1f - 0.3f * p) } }
@@ -375,7 +382,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         return false
     }
 
-    override fun onLeaving() { browser.handed = false; browser.onTop() }
+    // The browser is told it's on top again once, by the screen stack ([Screen.onShown]).
+    override fun onLeaving() { browser.handed = false }
 
     override fun onShown() { build(false) }
 
