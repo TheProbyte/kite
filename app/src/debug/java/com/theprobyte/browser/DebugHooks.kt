@@ -55,6 +55,12 @@ object DebugHooks {
             "page" -> { tabs(0); browser(a) }
             "page_dark" -> { tabs(2); browser(a) }
             "page_reading" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500) }
+            "download" -> {
+                // A picture the page makes and lets go of at once, saved all the same: the pill says where it went.
+                Tabs.useDemo(listOf(Tabs.make("https://lumen.example/explore", "Explore · Lumen")), 0)
+                val b = browser(a)
+                b.postDelayed({ Tabs.now?.web?.evaluateJavascript("kiteDemoSave()", null) }, 2500)
+            }
             "page_bar", "page_bar_room" -> {
                 // With Room for its bar, the page ends above the line whatever the WebView knows of safe areas.
                 Sites.keep(a, "lumen.example", Site(room = shot == "page_bar_room"))
