@@ -43,6 +43,7 @@ object Help {
         "Flick the dock down" to "It melts into a soft fade with the site's name at the bottom; it also melts by itself after a few seconds (Settings › Pages)",
         "Tap the line" to "The site's name at the foot of the page brings the dock back up; it stays down otherwise, scrolling included",
         "Slide the tabs" to "On the tabs page, sideways through them; flick the big one up to close it, pull it down (or tap it) to open it",
+        "Pull down in a group" to "Inside a group of tabs, at its top, pull down (or tap where there's no card) to go back to every tab",
         "Pinch the tabs" to "On the tabs page, pinch in to see every tab at once (or more › See them all at once); spread two fingers on a card to zoom back in on it, or Back. Swipe a card sideways to close it",
         "Tap behind the tabs" to "The soft page above the tabs: back to it",
         "Swipe the sound away" to "The row for a tab making sound, under the tabs, goes with a sideways swipe",

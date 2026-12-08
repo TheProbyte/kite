@@ -489,6 +489,8 @@ class TabGrid(ctx: Context) : View(ctx) {
     private val back = Motion.settle(0f)
     private var backing = false
     private var flingV = 0f
+    /** Inside a group: this touch began with the page at its top, so pulling down past it goes back out. */
+    private var fromTop = false
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private var x0 = 0f
     private var y0 = 0f
@@ -650,6 +652,7 @@ class TabGrid(ctx: Context) : View(ctx) {
                 if (foot > 0f && e.y > foot) return false
                 x0 = e.x; y0 = e.y; lastY = e.y; mode = 0
                 flingV = 0f; backing = false
+                fromTop = scroll <= 1f
                 downOn = hit(e.x, e.y)
                 dragX = e.x; dragY = e.y
                 if (downOn >= 0 && items[downOn] != null) postDelayed(holdRun, Motion.HOLD_MS)
@@ -705,7 +708,12 @@ class TabGrid(ctx: Context) : View(ctx) {
                 val up = e.actionMasked == MotionEvent.ACTION_UP
                 when (mode) {
                     1 -> {
-                        if (scroll < 0f || scroll > maxScroll) {
+                        if (up && !grouped && fromTop && (scroll < -LEAVE * d || (scroll <= 0f && vy > 900 * d))) {
+                            // In a group, pulled down from its top: back out to every tab.
+                            Buzz.buzz(this, Buzz.Kind.TICK)
+                            back.snap(scroll); back.to(0f); backing = true
+                            onOff()
+                        } else if (scroll < 0f || scroll > maxScroll) {
                             back.snap(scroll); back.to(scroll.coerceIn(0f, maxScroll)); backing = true
                         } else if (up) flingV = -vy
                         postInvalidateOnAnimation()
@@ -761,5 +769,7 @@ class TabGrid(ctx: Context) : View(ctx) {
         val PILE = Any()
         /** How long the held card rests over another's edge before that place is its. */
         const val REST_MS = 420L
+        /** How far (dp, as the page gives) a group is pulled down past its top to go back out. */
+        const val LEAVE = 34f
     }
 }
