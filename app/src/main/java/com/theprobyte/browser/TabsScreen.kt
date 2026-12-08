@@ -1091,7 +1091,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             // Its page comes through the glass as it rises (from the dock it starts as glass alone); shrinking, the
             // live page gives way to its card's picture as it lands.
             val seen = if (liveCard) 1f else if (shrinking) (if (node == null) 1f else step(0.55f, 1f, kk)) else if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
-            if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen)
+            if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen, live = liveCard)
             // The page's dock (or line) comes with it, at its foot and its width, so it's there as the page lands.
             val f = if (zoom) step(0.15f, 0.7f, kk) else 0f
             // Recorded once per grow (after the tab is chosen, so it says the right site), then only faded.
@@ -1963,15 +1963,17 @@ class CardArt(private val d: Float) {
         else t.thumb ?: t.shot?.takeIf { it.width >= 150 }
 
     /** [t]'s card at [r], [a] seen through (drawn faded itself, never through a layer of its own). */
-    fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float, a: Float = 1f) {
+    fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float, a: Float = 1f, live: Boolean = false) {
         clip.reset()
         clip.addRoundRect(r, radius, radius, Path.Direction.CW)
         c.save()
         c.clipPath(clip)
-        // The tab you're on, while the tabs are over it: its page itself, live (so the page shrinking into its card and
-        // the card are one picture, never a crossfade from the page to an older picture of it).
-        val live = if (a > 0.004f) Live.node(t) else null
-        if (live != null) {
+        // A card on the move (shrinking from the page, growing into it), with [live]: the tab you're on as its page
+        // itself, live. Only there: a page is drawn in one place a frame, and in a card at rest it'd be taken from the
+        // frosted page behind the tabs (the frost went). At rest the card is its picture, taken as the tabs came up.
+        val ln = if (live && a > 0.004f) Live.node(t) else null
+        if (ln != null) {
+            val live = ln
             val p = Live.page
             val crop = max(r.width() / p.width(), r.height() / p.height())
             val s = crop + (r.width() / p.width() - crop) * fit
