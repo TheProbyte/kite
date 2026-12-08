@@ -287,7 +287,28 @@ class TabGrid(ctx: Context) : View(ctx) {
             for ((i, n) in names.withIndex()) cut.add(TextUtils.ellipsize(n, label, cw - (if (asGroup(items.getOrNull(i))) 18 else 4) * d, TextUtils.TruncateAt.END))
         }
         val faded = maxScroll > 0f
-        val save = if (faded) c.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null) else -1
+        if (!faded) content(c)
+        else {
+            // The cards fade under the top and the dock: only those two thin bands go through a layer (the fade
+            // takes away what's under it), never the whole screen every frame.
+            val topB = topInset + 6 * d
+            val f = if (foot > 0f) foot else height.toFloat()
+            val footB = f - 34 * d
+            c.save(); c.clipRect(0f, topB, width.toFloat(), footB); content(c); c.restore()
+            val s1 = c.saveLayer(0f, 0f, width.toFloat(), topB, null)
+            c.clipRect(0f, 0f, width.toFloat(), topB); content(c)
+            c.drawRect(0f, 0f, width.toFloat(), topB, topFade)
+            c.restoreToCount(s1)
+            val s2 = c.saveLayer(0f, footB, width.toFloat(), height.toFloat(), null)
+            c.clipRect(0f, footB, width.toFloat(), height.toFloat()); content(c)
+            c.drawRect(0f, footB, width.toFloat(), height.toFloat(), footFade)
+            c.restoreToCount(s2)
+        }
+        if (moving) postInvalidateOnAnimation() else clock.rest()
+    }
+
+    /** Every card where it is now (drawn once, or once per band while the grid fades at its ends). */
+    private fun content(c: Canvas) {
         // Zooming out: every card starts where it would be if the grid were as big as the carousel's middle card.
         rectOf(center, fc)
         val s = if (cw > 0f) anchorR.width() / cw else 1f
@@ -375,13 +396,6 @@ class TabGrid(ctx: Context) : View(ctx) {
             card(c, t, r, 1f - 0.12f * joinK.value)
             c.restore()
         }
-        if (faded) {
-            c.drawRect(0f, 0f, width.toFloat(), topInset + 6 * d, topFade)
-            val f = if (foot > 0f) foot else height.toFloat()
-            c.drawRect(0f, f - 34 * d, width.toFloat(), height.toFloat(), footFade)
-            c.restoreToCount(save)
-        }
-        if (moving) postInvalidateOnAnimation() else clock.rest()
     }
 
     /**
