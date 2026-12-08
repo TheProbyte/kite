@@ -123,7 +123,9 @@ class AppActivity : android.app.Activity(), WebHost {
         setContentView(root)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         mark()
-        w.loadUrl(url)
+        // Screenshots only: a made-up site drawn from words, never fetched.
+        val demo = DemoPages.html(url)
+        if (demo != null) w.loadDataWithBaseURL(url, demo, "text/html", "utf-8", url) else w.loadUrl(url)
     }
 
     override fun onResume() { super.onResume(); tab?.web?.onResume() }
