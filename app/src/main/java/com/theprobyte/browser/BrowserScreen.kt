@@ -288,13 +288,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (melts()) main.postDelayed(meltLater, meltAfterMs)
     }
 
-    private fun hideDock() {
+    private fun hideDock(speed: Float = 0f) {
         main.removeCallbacks(meltLater)
         val typing = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         if (!dockShown || !(melts() || typing && Tabs.now?.blank == false)) return
         if (findRow.visibility == View.VISIBLE || pickRow.visibility == View.VISIBLE) return
         dockShown = false
-        moveDock(1f)
+        moveDock(1f, speed)
     }
 
     private fun showDock() {
@@ -305,11 +305,16 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         moveDock(0f)
     }
 
-    private fun moveDock(to: Float) {
+    /** The dock to [to] (1 melted), carrying on at [speed] (of the way, per second) from a finger let go. */
+    private fun moveDock(to: Float, speed: Float = 0f) {
         dockRun?.cancel()
-        dockSpring.snap(meltK)
+        dockSpring.snap(meltK, speed)
         dockSpring.to(to)
-        dockRun = Motion.run(dock, dockSpring, { k -> meltK = k; applyMelt(k) }) {
+        dockRun = Motion.run(dock, dockSpring, { k ->
+            meltK = k; applyMelt(k)
+            // Once it has faded away it takes no more touches, though the last of its melting is still settling.
+            if (to >= 1f && !dockShown && k > 0.72f) dock.visibility = View.INVISIBLE
+        }) {
             // Melted, it takes no touches: the page and the line are under it.
             if (to >= 1f && !dockShown) dock.visibility = View.INVISIBLE
         }
@@ -425,8 +430,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
                     dragging = false
                     val v = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
-                    if (e.actionMasked == MotionEvent.ACTION_UP && (meltK > 0.3f || v > 700 * d)) { Buzz.buzz(this, Buzz.Kind.SOFT); hideDock() }
-                    else moveDock(0f)
+                    if (e.actionMasked == MotionEvent.ACTION_UP && (meltK > 0.3f || v > 700 * d)) { Buzz.buzz(this, Buzz.Kind.SOFT); hideDock((v / (height * 1.1f)).coerceIn(0f, 6f)) }
+                    else moveDock(0f, (v / (height * 1.1f)).coerceIn(-6f, 0f))
                 }
             }
             return true
