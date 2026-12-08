@@ -130,6 +130,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.isClickable = true
         // A small grip at the top: the dock can be flicked down into the line.
         dock.addView(View(context).apply {
+            tag = GRIP
             background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 2 * d; setColor(Retro.withAlpha(Retro.INK, 0.2f)) }
         }, LinearLayout.LayoutParams((36 * d).toInt(), (4 * d).toInt()).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = (8 * d).toInt(); topMargin = (-4 * d).toInt() })
         backButton.size = 48
@@ -661,7 +662,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val c = n.beginRecording()
         for (i in 0 until dock.childCount) {
             val v = dock.getChildAt(i)
-            if (v.visibility != View.VISIBLE) continue
+            // The grip isn't seen on the dock itself (its glass), so it isn't in a picture of it either.
+            if (v.visibility != View.VISIBLE || v.tag == GRIP) continue
             c.save()
             c.translate(v.left.toFloat(), v.top.toFloat())
             v.draw(c)
@@ -682,6 +684,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val n = footNode ?: android.graphics.RenderNode("foot").also { footNode = it }
         n.setPosition(0, 0, width, height)
         val c = n.beginRecording()
+        // The fade at the foot of the page, under a dock that's up too, so it's there as the page lands (never popping in).
+        if (dockShown && line.visibility == View.VISIBLE && line.width > 0) {
+            c.save()
+            c.translate(line.left.toFloat(), line.top.toFloat())
+            line.drawWhole(c, lit = 0f)
+            c.restore()
+        }
         // The dock as it will be once the page is back (even while it's handed to the tabs page and not shown here).
         if (dockShown && dock.width > 0) {
             c.save()
@@ -689,7 +698,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             dock.background?.let { it.setBounds(0, 0, dock.width, dock.height); it.draw(c) }
             for (i in 0 until dock.childCount) {
                 val v = dock.getChildAt(i)
-                if (v.visibility != View.VISIBLE) continue
+                if (v.visibility != View.VISIBLE || v.tag == GRIP) continue
                 c.save()
                 c.translate(v.left.toFloat(), v.top.toFloat())
                 v.draw(c)

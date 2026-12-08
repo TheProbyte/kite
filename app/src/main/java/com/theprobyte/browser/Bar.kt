@@ -599,11 +599,11 @@ class ReadLine(ctx: Context) : View(ctx) {
     }
 
     /** Drawn whole and still, as it is under a page that's back (lit, in the middle, every change landed): a picture of it. */
-    fun drawWhole(c: Canvas) {
+    fun drawWhole(c: Canvas, lit: Float = 1f) {
         settle()
-        val l = lit; val sl = slide
-        lit = 1f; slide = 0f
-        try { draw(c) } finally { lit = l; slide = sl }
+        val l = this.lit; val sl = slide
+        this.lit = lit; slide = 0f
+        try { draw(c) } finally { this.lit = l; slide = sl }
     }
 
     /** Something here is moving: drawn again next frame. */
