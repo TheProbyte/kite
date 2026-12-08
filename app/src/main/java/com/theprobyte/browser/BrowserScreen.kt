@@ -744,6 +744,17 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (dockShown && dock.visibility == View.VISIBLE) out.set(dock.left.toFloat(), dock.top.toFloat(), dock.right.toFloat(), dock.bottom.toFloat())
         else { line.namePill(out); out.offset(line.left.toFloat(), line.top.toFloat()) }
     }
+    private val spotAt = IntArray(2)
+
+    /** Where the dock's back, address and menu are on the screen (the window), for the tabs page's dock to start from. */
+    fun dockButtons(back: RectF, pillOut: RectF, menu: RectF) {
+        fun place(v: View, out: RectF) {
+            v.getLocationInWindow(spotAt)
+            out.set(spotAt[0].toFloat(), spotAt[1].toFloat(), spotAt[0] + v.width * v.scaleX, spotAt[1] + v.height * v.scaleY)
+        }
+        place(backButton, back); place(pill, pillOut); place(menuButton, menu)
+    }
+
     /** Whether the dock is up (else the line). */
     val dockUp get() = dockShown && dock.visibility == View.VISIBLE
 
@@ -759,16 +770,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun pageRect(out: RectF) = out.set(stage.left.toFloat(), stage.top.toFloat(), stage.right.toFloat(), stage.bottom.toFloat())
 
     // ---- Under the tabs page ----
-    // A page draws in one place a frame. Under the tabs page that place is the moving card (the page shrinking into it,
-    // growing out of it, live), so the frost behind is made from the page's picture, taken as the tabs came up: there
-    // from the first frame, never a plain blur waiting for the page to come back to it once the card stops.
-
-    /** Where the picture of the page was taken from, in the window (see [thumbNow]). */
-    private val thumbAt = Rect()
-    private var thumbOf: Tab? = null
-    private val behindPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val behindDst = RectF()
-    private val behindAt = IntArray(2)
+    // A page draws in one place a frame. While the tabs page's moving card is the page (shrinking into it, growing out
+    // of it, live), it's drawn there alone; the tabs sit on their own light ([Ambient]), never a picture of the page.
 
     /** The tabs page is over the browser (set by it as it comes and goes). */
     var underTabs = false
@@ -776,37 +779,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Whether the page itself is drawn in the moving card, and its picture in the frost. */
     private fun pictureBehind(): Boolean = underTabs && shownWeb != null && Tabs.now?.blank == false
 
-    override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean {
-        if (child === stage && pictureBehind() && c.isHardwareAccelerated && sharpRecording) { drawBehind(c); return false }
-        return super.drawChild(c, child, time)
-    }
+    /** Set by the tabs page: whether its moving card is drawing the page itself right now (then it isn't drawn here). */
+    var cardHasPage: (() -> Boolean)? = null
 
-    /** The page's picture where the page is (or, with none, a quiet wash in its colour): what the frost is made from. */
-    private fun drawBehind(c: android.graphics.Canvas) {
-        val t = Tabs.now
-        val b = t?.thumb?.takeIf { thumbOf === t && !it.isRecycled && thumbAt.width() > 0 && t.web === shownWeb }
-        val l = stage.left + stage.translationX
-        val top = stage.top + stage.translationY
-        behindPaint.shader = null
-        behindPaint.color = Retro.BG
-        c.drawRect(l, top, l + stage.width, top + stage.height, behindPaint)
-        val kept = b ?: t?.thumb?.takeIf { !it.isRecycled }
-        if (b != null) {
-            getLocationInWindow(behindAt)
-            behindDst.set(thumbAt)
-            behindDst.offset(-behindAt[0].toFloat(), -behindAt[1].toFloat())
-            c.drawBitmap(b, null, behindDst, behindPaint)
-        } else if (kept != null) {
-            // A picture from before (a tab come to from the tabs): from the top of the page's place, its width across.
-            behindDst.set(l, top, l + stage.width, top + stage.width * kept.height / kept.width.toFloat())
-            c.drawBitmap(kept, null, behindDst, behindPaint)
-        } else {
-            val tone = t?.let { if (it.tint != 0) it.tint else 0 } ?: 0
-            if (tone != 0) {
-                behindPaint.color = Retro.withAlpha(tone, 0.55f)
-                c.drawRect(l, top, l + stage.width, top + stage.height * 0.6f, behindPaint)
-            }
-        }
+    override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean {
+        // A page draws in one place a frame: while the tabs' moving card is it, it's left out here.
+        if (child === stage && pictureBehind() && cardHasPage?.invoke() == true) return false
+        return super.drawChild(c, child, time)
     }
 
     private var liveNode: android.graphics.RenderNode? = null
@@ -1181,7 +1160,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                     val kept = bmp.copy(Bitmap.Config.RGB_565, false) ?: bmp
                     if (kept !== bmp) bmp.recycle()
                     t.thumb = kept
-                    thumbAt.set(src); thumbOf = t
+                    
                     Shots.keep(context, t, kept)
                 }
                 done()

@@ -38,7 +38,8 @@ import kotlin.math.roundToInt
 @SuppressLint("ViewConstructor")
 class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Screen(host) {
     private val d = resources.displayMetrics.density
-    private val behind = Behind(context)
+    /** What the tabs sit on: soft light in the tabs' colours, always there (never a picture of a page). */
+    private val behind = Ambient(context)
     private val page = Page(context, bottomAlign = true)
     private val title = Ui.title(context, "", 30f)
     private val sub = Ui.text(context, "", 14f, Fonts.body, Retro.DIM)
@@ -87,6 +88,24 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private var inGroup: Group? = null
     private var outerScroll = 0f
 
+    /**
+     * The dock's row and its buttons. Coming up from the browser's dock, they start exactly where the browser's back,
+     * address and menu were and glide into their places, the address's glass narrowing as the + grows into the room it
+     * leaves, while the browser dock's glass spreads out and melts away ([applyDock]); from the line, the dock comes
+     * up from under the page as it shrinks.
+     */
+    private lateinit var dockBar: LinearLayout
+    private lateinit var backBtn: RoundButton
+    private lateinit var plusBtn: RoundButton
+    private lateinit var moreBtn: RoundButton
+    /** Where the browser's back, address and menu were, on this page, as the tabs came up (with its dock up). */
+    private val fromBack = RectF()
+    private val fromPill = RectF()
+    private val fromMenu = RectF()
+    /** The tabs came up out of the browser's dock (else its line, or not from the browser at all). */
+    private var fromDock = false
+    private val spot = IntArray(2)
+
     /** The tab you're on, as its card: the page itself, live, drawn by the card alone (the frost behind is its picture). */
     private val liveNode: (Tab) -> android.graphics.RenderNode? = { t ->
         if (browser.liveFor(t)) browser.livePicture()?.also { browser.pageRect(CardArt.Live.page) } else null
@@ -95,6 +114,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     init {
         CardArt.Live.node = liveNode
         browser.underTabs = true
+        // The page is drawn in its moving card alone while the card is it: never under the tabs as well.
+        browser.cardHasPage = { pageInCard() }
         // Nothing of its own behind it: until it has come in, the page under it shows through.
         background = null
         addView(behind, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -118,8 +139,10 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         page.content.addView(foot, Ui.lp(h = (52 * d).toInt(), top = (4 * d).toInt()))
 
         val bar = Ui.hbox(context)
+        dockBar = bar
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.addView(RoundButton(context, Glyphs.G.BACK) { if (inGroup != null && gridK > 0f) closeGroup() else if (gridK > 0f) toGrid(0f) else host.pop() }.apply { size = 48 })
+        backBtn = RoundButton(context, Glyphs.G.BACK) { if (inGroup != null && gridK > 0f) closeGroup() else if (gridK > 0f) toGrid(0f) else host.pop() }.apply { size = 48 }
+        bar.addView(backBtn)
         bar.addView(address, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = (8 * d).toInt(); rightMargin = (8 * d).toInt() })
         val plus = RoundButton(context, Glyphs.G.PLUS, filled = true) {
             // Inside a group, the new tab is the group's.
@@ -127,6 +150,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             host.pop()
             browser.newTab(isPrivate = privateSide, group = g)
         }.apply { size = 48; contentDescription = "New tab. Hold for a private one" }
+        plusBtn = plus
         // Held: a new tab or a private one.
         Hold.attach(plus) { _, _ ->
             val rows = listOf(
@@ -136,6 +160,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         }
         bar.addView(plus)
         val more = RoundButton(context, Glyphs.G.MORE) {}.apply { size = 48 }
+        moreBtn = more
         more.setOnClickListener { v ->
             Buzz.buzz(v, Buzz.Kind.TICK)
             val rows = ArrayList<MenuPop.Row>()
@@ -153,6 +178,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         }
         bar.addView(more, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = (6 * d).toInt() })
         page.dock.addView(bar, Ui.lp())
+        // While it morphs out of the browser's dock, its buttons are drawn a little outside their places.
+        bar.clipChildren = false; bar.clipToPadding = false
+        page.dock.clipChildren = false; page.dock.clipToPadding = false
         addView(page, LayoutParams(Ui.MATCH, Ui.MATCH))
         // Every tab at once: over the page's words, under its dock (which fades the cards going under it).
         grid.visibility = View.INVISIBLE
@@ -209,27 +237,111 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         browser.lift(k)
         browser.handed = true
         val t = ride.items.getOrNull(ride.center) ?: Tabs.now
-        if (morph.tab !== t || !morph.on) { morph.dock = browser.dockPicture(); browser.dockRect(morph.dockAt) }
+        if (morph.tab !== t || !morph.on) {
+            morph.dock = browser.dockPicture(); browser.dockRect(morph.dockAt)
+            fromDock = morph.dock != null
+            if (fromDock) {
+                browser.dockButtons(fromBack, fromPill, fromMenu)
+                getLocationInWindow(spot)
+                for (q in arrayOf(fromBack, fromPill, fromMenu)) q.offset(-spot[0].toFloat(), -spot[1].toFloat())
+            }
+        }
         morph.tab = t
         morph.zoom = false
         morph.k = k
         morph.on = k < 1f
         ride.hidden = if (morph.on) t else null
         morph.invalidate()
-        // The page behind goes soft and dim first, so the tabs never come in over its words: frosted where it is,
-        // never a picture of it laid over it (which shifted as it came).
-        behind.alpha = (k * 1.7f).coerceIn(0f, 1f)
-        // The browser itself frosts too (the house's kept blurs, nothing blurred afresh), so it's soft all the way.
-        browser.frost = (k * 1.7f).coerceIn(0f, 1f)
-        // The cards rise into place; the dock comes up where the browser's sinks away, a little below it to start.
+        // The tabs' own light comes in round the page as it shrinks away from the edges.
+        behind.alpha = step(0f, 0.35f, k)
+        // The cards rise into place, and the dock comes in (out of the browser's, or up from under the page).
         page.alpha = 1f
         page.scroll.alpha = ((k - 0.3f) / 0.6f).coerceIn(0f, 1f)
         page.scroll.translationY = (1f - k) * 200 * d
-        val up = ((k - 0.15f) / 0.45f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
-        page.dock.alpha = up
-        page.dock.translationY = (1f - up) * SINK * d
-        page.frostAlpha(up)
+        applyDock(k)
         ride.spread = 0.45f + 0.55f * k
+        syncCard()
+    }
+
+    /** Whether the moving card is drawing the page itself, live (then the browser leaves it out under the tabs). */
+    private fun pageInCard(): Boolean {
+        if (!morph.on) return false
+        val t = morph.tab ?: return false
+        if (t !== Tabs.now || !browser.liveFor(t)) return false
+        return if (morph.zoom) morph.live else morph.k > BrowserScreen.SHOWN
+    }
+    private var cardHad = false
+    private fun syncCard() {
+        val v = pageInCard()
+        if (v != cardHad) { cardHad = v; browser.invalidate() }
+    }
+
+    private fun step(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+
+    /** Where [v] sits on this page once at rest (its glide taken out). */
+    private fun restOf(v: View, out: RectF) {
+        v.getLocationInWindow(at); getLocationInWindow(me)
+        val x = at[0] - me[0] - v.translationX
+        val y = at[1] - me[1] - v.translationY
+        out.set(x, y, x + v.width, y + v.height)
+    }
+    private val toBack = RectF()
+    private val toPill = RectF()
+    private val toMenu = RectF()
+
+    /** Whether the dock's row is being drawn by [morph] (on its way out of the browser's dock) rather than in place. */
+    private var dockMorphing = false
+
+    /**
+     * The tabs page's dock at [k] of the way in. Out of the browser's dock: the row is drawn over the shrinking page
+     * by [morph], each button from where the browser's was to its own place, the address's glass narrowing as the +
+     * grows in beside it; the fade under the dock comes in under the page. From the line: the whole dock comes up from
+     * below the screen, under the page, as the page shrinks.
+     */
+    private fun applyDock(k: Float) {
+        val dk = page.dock
+        dk.alpha = 1f
+        val ready = dk.height > 0 && dockBar.width > 0
+        if (!fromDock || !ready) {
+            dockMorphing = false
+            dockBar.alpha = if (fromDock && k < 1f) 0f else 1f
+            resetDock()
+            val up = if (fromDock) step(0f, 0.6f, k) else step(0f, 0.85f, k)
+            dk.translationY = if (fromDock) 0f else (1f - up) * (dk.height + 8 * d).coerceAtLeast(120 * d)
+            dk.background?.alpha = (255 * up).toInt()
+            page.frostAlpha(up)
+            dk.invalidate()
+            return
+        }
+        dk.translationY = 0f
+        val fade = step(0.1f, 0.7f, k)
+        dk.background?.alpha = (255 * fade).toInt()
+        page.frostAlpha(fade)
+        dk.invalidate()
+        if (k >= 1f) { dockMorphing = false; dockBar.alpha = 1f; resetDock(); return }
+        dockMorphing = true
+        dockBar.alpha = 0f
+        restOf(backBtn, toBack); restOf(address, toPill); restOf(moreBtn, toMenu)
+        // Quick to leave the dock, gentle into place, so the buttons are home as the card lands.
+        val left = 1f - step(0f, 0.92f, k)
+        backBtn.translationX = (fromBack.centerX() - toBack.centerX()) * left
+        backBtn.translationY = (fromBack.centerY() - toBack.centerY()) * left
+        moreBtn.translationX = (fromMenu.centerX() - toMenu.centerX()) * left
+        moreBtn.translationY = (fromMenu.centerY() - toMenu.centerY()) * left
+        address.translationX = (fromPill.left - toPill.left) * left
+        address.translationY = (fromPill.centerY() - toPill.centerY()) * left
+        address.extend = (fromPill.width() - toPill.width()) * left
+        address.ghostEnd = 1f - step(0f, 0.45f, k)
+        val grow = step(0.18f, 0.8f, k)
+        plusBtn.scaleX = 0.4f + 0.6f * grow; plusBtn.scaleY = 0.4f + 0.6f * grow
+        plusBtn.alpha = grow
+        morph.invalidate()
+    }
+
+    private fun resetDock() {
+        for (v in arrayOf<View>(backBtn, moreBtn, address)) { v.translationX = 0f; v.translationY = 0f }
+        address.extend = 0f; address.ghostEnd = 0f
+        plusBtn.scaleX = 1f; plusBtn.scaleY = 1f; plusBtn.alpha = 1f
     }
 
     /** Comes the rest of the way in (to 1) or goes back down (to 0), carrying on at [speed] (per second). */
@@ -259,7 +371,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 browser.handed = false
                 val s = Motion.leave(1f)
                 s.to(0f)
-                Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f); browser.frost = a; browser.lift(a) }, done)
+                Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f); browser.lift(a) }, done)
             }
             else -> settle(0f, leaveSpeed, done = done)
         }
@@ -318,6 +430,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.k = k
         morph.invalidate()
         page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
+        // The light stays round the growing card until it has nearly filled the screen, then gives way to the page's.
+        behind.alpha = 1f - step(0.6f, 1f, k)
+        syncCard()
     }
 
     /**
@@ -327,13 +442,13 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private fun landed(done: () -> Unit) {
         zoomAt(1f)
         behind.alpha = 0f
-        browser.frost = 0f
         browser.lift(0f)
         // The page of a tab that wasn't loaded is made a frame later, under its picture.
         browser.post { browser.wake() }
         if (morph.live) {
             morph.on = false
             morph.invalidate()
+            syncCard()
             done()
             return
         }
@@ -416,7 +531,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     // Taken away before its shrinking finished (the stack's safety removal): the dock is the browser's again.
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        if (CardArt.Live.node === liveNode) { CardArt.Live.node = { null }; browser.underTabs = false; browser.invalidate() }
+        if (CardArt.Live.node === liveNode) { CardArt.Live.node = { null }; browser.underTabs = false; browser.cardHasPage = null; browser.invalidate() }
         if (browser.handed && host.top() === browser) browser.handed = false
     }
 
@@ -684,6 +799,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val i = ride.center
         val items = ride.items
         val t = items.getOrNull(i)
+        // The light behind takes the middle tab's colour (and the one you're on).
+        behind.tones(t, Tabs.now)
         val tabsShown = items.count { it != null }
         val a: String
         val b: String
@@ -1006,8 +1123,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     }
 
     companion object {
-        /** How far (dp) the browser's dock sinks as it goes, and the tabs page's comes up from, in the same place. */
-        private const val SINK = 22f
         /** "on", "muted", "paused" (paused here by Kite) or "" (nothing playing). */
         private const val SOUND = "(function(){var m=[].slice.call(document.querySelectorAll('video,audio'));" +
             "var p=m.filter(function(e){return !e.paused&&!e.ended});" +
@@ -1047,20 +1162,49 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
         private fun step(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
+        /** The browser dock's own glass, spreading out and melting away as its buttons become the tabs page's. */
+        private val slab = Glass(26 * d, d, Retro.withAlpha(Retro.SHEET, 0.96f), Glass.Depth.PANEL)
+        private val slabAt = RectF()
+        private val grip = Paint(Paint.ANTI_ALIAS_FLAG)
+
         override fun onDraw(c: Canvas) {
             if (!on) return
             card(c)
-            // The dock stays where it was as the page shrinks up out of it, sinking and fading as the tabs page's own
-            // comes up in its place; taken back down, it rises into place again and is the dock itself once home.
-            val n = dock
             val kk = k.coerceIn(0f, 1f)
-            val b = if (zoom || kk <= BrowserScreen.SHOWN) 0f else 1f - step(0f, 0.4f, kk)
-            if (n != null && b > 0f) {
+            // Back at the very start the browser's own dock is showing; nothing of it is drawn here then.
+            if (zoom || kk <= BrowserScreen.SHOWN || !fromDock) return
+            if (dockMorphing && dockBar.width > 0) {
+                // The glass: from the browser's dock out to the whole foot of the screen, fading as it spreads.
+                val m = step(0f, 0.85f, kk)
+                restOf(dockBar, slabAt)
+                val tt = slabAt.top - 12 * d
+                slabAt.set(dockAt.left * (1f - m), dockAt.top + (tt - dockAt.top) * m,
+                    dockAt.right + (width - dockAt.right) * m, dockAt.bottom + (height - dockAt.bottom) * m)
+                val ga = 1f - step(0.15f, 0.8f, kk)
+                if (ga > 0f) {
+                    slab.setBounds(slabAt.left.toInt(), slabAt.top.toInt(), slabAt.right.toInt(), slabAt.bottom.toInt())
+                    // Faded whole (its rim and light with it), only while it melts.
+                    val layer = if (ga < 1f) c.saveLayerAlpha(slabAt, (255 * ga).toInt()) else -1
+                    slab.draw(c)
+                    if (layer >= 0) c.restoreToCount(layer)
+                    // Its grip goes first.
+                    val gk = 1f - step(0f, 0.25f, kk)
+                    if (gk > 0f) {
+                        grip.color = Retro.withAlpha(Retro.INK, 0.2f * gk)
+                        val cx = slabAt.centerX(); val gy = slabAt.top + 6 * d
+                        c.drawRoundRect(cx - 18 * d, gy, cx + 18 * d, gy + 4 * d, 2 * d, 2 * d, grip)
+                    }
+                }
+                // The buttons, each gliding from the browser's to its own place (their glide is on the views).
+                restOf(dockBar, slabAt)
                 c.save()
-                c.translate(dockAt.left, dockAt.top + SINK * d * step(0f, 0.5f, kk))
-                n.alpha = b
-                c.drawRenderNode(n)
+                c.translate(slabAt.left, slabAt.top)
+                dockBar.draw(c)
                 c.restore()
+            } else if (!dockMorphing && kk < 1f) {
+                // Not laid out yet (the first frame or two): the browser's dock as it was, so nothing blinks.
+                val n = dock ?: return
+                c.save(); c.translate(dockAt.left, dockAt.top); n.alpha = 1f; c.drawRenderNode(n); c.restore()
             }
         }
 
@@ -1142,25 +1286,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         }
     }
 
-    /**
-     * Frosted glass over the page you were on (the browser blurs itself where it is, [Screen.frost]): a smoked veil
-     * so the carousel reads over it, a little lighter at the top as glass catches the light.
-     */
-    private class Behind(ctx: Context) : View(ctx) {
-        private val veil = Paint().apply { color = Retro.withAlpha(Retro.BG, 0.34f) }
-        private val sheen = Paint()
-        private var sheenFor = -1
-
-        override fun onDraw(c: Canvas) {
-            if (sheenFor != height) {
-                sheenFor = height
-                sheen.shader = android.graphics.LinearGradient(0f, 0f, 0f, height * 0.6f, Retro.withAlpha(Retro.INK, 0.045f), 0,
-                    android.graphics.Shader.TileMode.CLAMP)
-            }
-            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
-            c.drawRect(0f, 0f, width.toFloat(), height * 0.6f, sheen)
-        }
-    }
 }
 
 /**

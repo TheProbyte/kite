@@ -59,8 +59,18 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     private var cutFor = ""
     private var cutRoom = -1f
 
+    /**
+     * Morphing between the browser's dock and the tabs page's: the glass drawn [extend] wider (or narrower) than the
+     * pill is, and a reload at its end shown [ghostEnd] (the browser's pill has one, the tabs page's doesn't).
+     */
+    var extend = 0f
+        set(v) { if (v != field) { field = v; invalidate() } }
+    var ghostEnd = 0f
+        set(v) { if (v != field) { field = v; invalidate() } }
+
     init {
-        background = lens
+        // Its glass is drawn here, not as the background, so it can be wider or narrower than the pill for a moment.
+        lens.callback = this
         contentDescription = "Address"
         isHapticFeedbackEnabled = false
     }
@@ -106,8 +116,13 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (52 * d).toInt())
 
+    override fun verifyDrawable(who: android.graphics.drawable.Drawable) = who === lens || super.verifyDrawable(who)
+
     override fun onDraw(c: Canvas) {
         val dt = clock.dt()
+        val w = width + extend
+        lens.setBounds(0, 0, w.toInt(), height)
+        lens.draw(c)
         var moving = shown.step(dt, clock.nowMs) or fade.step(dt, clock.nowMs) or back.step(dt, clock.nowMs) or
             stopA.step(dt, clock.nowMs) or sayA.step(dt, clock.nowMs)
         next?.let { n -> if (sayA.value <= 0.04f) {
@@ -119,27 +134,31 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
         // Loading: light filling the glass as far as the page has come, a sheen gliding over it (under the words).
         val f = fade.value.coerceIn(0f, 1f)
         if (f > 0.01f) {
-            r.set(0f, 0f, width.toFloat(), h)
+            r.set(0f, 0f, w, h)
             r.inset(d / 2f, d / 2f)
             glow.draw(c, r, r.height() / 2f, shown.value.coerceIn(0f, 1f), f, clock.nowMs)
         }
-        val endW = if (endButton) 44 * d else 14 * d
+        val endW = if (endButton) 44 * d else 14 * d + 30 * d * ghostEnd
         // The words slide with a finger going to the next tab, fading as they go.
         c.save()
-        c.clipRect(14 * d, 0f, width - endW, h)
+        c.clipRect(14 * d, 0f, w - endW, h)
         c.translate(off * 0.6f, 0f)
         val a = (1f - abs(off) / (width * 0.5f)).coerceIn(0f, 1f) * sayA.value.coerceIn(0f, 1f)
         ink.color = Retro.withAlpha(leadColor, a)
         ink.strokeWidth = 0f
         Glyphs.draw(c, lead, 30 * d, h / 2, 17 * d, ink)
-        val room = width - endW - 48 * d
+        val room = w - endW - 48 * d
         // Cut to fit once per text and width, not every frame.
         if (cutFor != text || cutRoom != room) { cutFor = text; cutRoom = room; cut = TextUtils.ellipsize(text, words, room, TextUtils.TruncateAt.END) }
         val shownText = cut
         words.alpha = (255 * a).toInt()
         c.drawText(shownText, 0, shownText.length, 46 * d, h / 2 + words.textSize * 0.34f, words)
         c.restore()
-        // Reload, or stop while it loads.
+        // Reload, or stop while it loads (morphing from the browser's pill, its reload fading as it goes).
+        if (!endButton && ghostEnd > 0.01f) {
+            ink.color = Retro.withAlpha(Retro.INK, 0.7f * ghostEnd); ink.strokeWidth = 0f
+            Glyphs.draw(c, Glyphs.G.RELOAD, w - 22 * d - 4 * d, h / 2, 17 * d, ink)
+        }
         if (endButton) {
             val sk = stopA.value.coerceIn(0f, 1f)
             ink.strokeWidth = 0f
