@@ -47,6 +47,17 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     private val back = Motion.follow(0f)
     /** Reload (or stop) at its end; off where the pill only opens typing (the tabs page). */
     var endButton = true
+    /** Stop crossfading with reload as a page starts and finishes loading. */
+    private val stopA = Motion.text(0f)
+    /** The words dipping out and back as they change to another page's (never on a slide to the next tab). */
+    private val sayA = Motion.leave(1f)
+    private var next: String? = null
+    private var nextLead = Glyphs.G.SEARCH
+    private var nextLeadColor = 0
+    private var nextColor = 0
+    private var cut: CharSequence = ""
+    private var cutFor = ""
+    private var cutRoom = -1f
 
     init {
         background = lens
@@ -56,26 +67,38 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
 
     fun set(t: Tab?) {
         val url = t?.url.orEmpty()
-        text = when {
+        val newText = when {
             t == null || t.blank -> if (t?.isPrivate == true) "Private: search or type an address" else "Search or type an address"
             else -> Address.shown(url)
         }
-        lead = when {
+        val newLead = when {
             t != null && t.isPrivate -> Glyphs.G.EYE
             t == null || t.blank -> Glyphs.G.SEARCH
             Address.searchedFor(url) != null -> Glyphs.G.SEARCH
             Address.secure(url) -> Glyphs.G.LOCK
             else -> Glyphs.G.GLOBE
         }
-        leadColor = if (t != null && !t.blank && !Address.secure(url) && url.startsWith("http:")) Retro.BRICK else if (t?.isPrivate == true) Retro.TEAL else Retro.DIM
-        words.color = if (t == null || t.blank) Retro.DIM else Retro.INK
+        val newLeadColor = if (t != null && !t.blank && !Address.secure(url) && url.startsWith("http:")) Retro.BRICK else if (t?.isPrivate == true) Retro.TEAL else Retro.DIM
+        val newColor = if (t == null || t.blank) Retro.DIM else Retro.INK
+        // A new page's words: the old ones dip out and these come back in their place. A slide to the next tab
+        // already carries its words in from the side, so that changes at once.
+        if (newText != (next ?: text) && text.isNotEmpty() && isShown && Motion.on && !sliding && abs(back.value) < 1f) {
+            next = newText; nextLead = newLead; nextLeadColor = newLeadColor; nextColor = newColor
+            sayA.to(0f)
+        } else if (next != null && newText == next) {
+            nextLead = newLead; nextLeadColor = newLeadColor; nextColor = newColor
+        } else {
+            text = newText; lead = newLead; leadColor = newLeadColor; words.color = newColor
+            next = null; sayA.snap(1f)
+        }
         val p = t?.progress ?: 100
         val nowLoading = t != null && !t.blank && p < 100
         if (nowLoading && !loading) { shown.snap(0.06f); fade.snap(1f) }
         loading = nowLoading
         shown.to(if (loading) (p / 100f).coerceAtLeast(0.08f) else 1f)
         fade.to(if (loading) 1f else 0f)
-        contentDescription = text
+        stopA.to(if (loading) 1f else 0f)
+        contentDescription = newText
         go()
     }
 
@@ -85,7 +108,12 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
 
     override fun onDraw(c: Canvas) {
         val dt = clock.dt()
-        val moving = shown.step(dt, clock.nowMs) or fade.step(dt, clock.nowMs) or back.step(dt, clock.nowMs)
+        var moving = shown.step(dt, clock.nowMs) or fade.step(dt, clock.nowMs) or back.step(dt, clock.nowMs) or
+            stopA.step(dt, clock.nowMs) or sayA.step(dt, clock.nowMs)
+        next?.let { n -> if (sayA.value <= 0.04f) {
+            text = n; lead = nextLead; leadColor = nextLeadColor; words.color = nextColor
+            next = null; sayA.to(1f); moving = true
+        } }
         val off = slide + back.value
         val h = height.toFloat()
         // Loading: light filling the glass as far as the page has come, a sheen gliding over it (under the words).
@@ -100,20 +128,24 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
         c.save()
         c.clipRect(14 * d, 0f, width - endW, h)
         c.translate(off * 0.6f, 0f)
-        val a = (1f - abs(off) / (width * 0.5f)).coerceIn(0f, 1f)
+        val a = (1f - abs(off) / (width * 0.5f)).coerceIn(0f, 1f) * sayA.value.coerceIn(0f, 1f)
         ink.color = Retro.withAlpha(leadColor, a)
         ink.strokeWidth = 0f
         Glyphs.draw(c, lead, 30 * d, h / 2, 17 * d, ink)
         val room = width - endW - 48 * d
-        val shownText = TextUtils.ellipsize(text, words, room, TextUtils.TruncateAt.END)
+        // Cut to fit once per text and width, not every frame.
+        if (cutFor != text || cutRoom != room) { cutFor = text; cutRoom = room; cut = TextUtils.ellipsize(text, words, room, TextUtils.TruncateAt.END) }
+        val shownText = cut
         words.alpha = (255 * a).toInt()
         c.drawText(shownText, 0, shownText.length, 46 * d, h / 2 + words.textSize * 0.34f, words)
         c.restore()
         // Reload, or stop while it loads.
         if (endButton) {
-            ink.color = Retro.withAlpha(Retro.INK, 0.7f)
+            val sk = stopA.value.coerceIn(0f, 1f)
             ink.strokeWidth = 0f
-            Glyphs.draw(c, if (loading) Glyphs.G.CLOSE else Glyphs.G.RELOAD, width - endW / 2 - 4 * d, h / 2, if (loading) 15 * d else 17 * d, ink)
+            val ex = width - endW / 2 - 4 * d
+            if (sk < 0.99f) { ink.color = Retro.withAlpha(Retro.INK, 0.7f * (1f - sk)); Glyphs.draw(c, Glyphs.G.RELOAD, ex, h / 2, 17 * d * (0.8f + 0.2f * (1f - sk)), ink) }
+            if (sk > 0.01f) { ink.color = Retro.withAlpha(Retro.INK, 0.7f * sk); Glyphs.draw(c, Glyphs.G.CLOSE, ex, h / 2, 15 * d * (0.8f + 0.2f * sk), ink) }
         }
         // The sheen keeps gliding while it loads (and while the light fades out after).
         if (moving || (f > 0.01f && Motion.on)) postInvalidateOnAnimation() else clock.rest()
@@ -392,9 +424,19 @@ class TopFade(ctx: Context) : View(ctx) {
     private val fade = Paint()
     private var fadeFor = -1
     private var fadeTone = 1
-    /** The page's own colour, or 0 for the screen's. */
+    /** The fade in the colour before, fading out under a new page's. */
+    private val was = Paint()
+    private var wasSolid = 0
+    private val toneK = Motion.text(1f)
+    private val clock = Motion.Clock()
+    /** The page's own colour, or 0 for the screen's: a new one crossfades in. */
     var tone = 0
-        set(v) { if (field != v) { field = v; invalidate() } }
+        set(v) {
+            if (field == v) return
+            if (fadeFor > 0 && isShown && Motion.on) { was.shader = fade.shader; wasSolid = field; toneK.snap(0f); toneK.to(1f); clock.rest() }
+            field = v
+            invalidate()
+        }
     /** How far the page sits below the top of the screen now (0: right under the bar). */
     var gap = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -406,12 +448,17 @@ class TopFade(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
-        if (gap > 0.5f && tone != 0) {
-            solid.color = tone
+        val moving = toneK.step(clock.dt(), clock.nowMs)
+        if (moving) postInvalidateOnAnimation() else clock.rest()
+        val tk = toneK.value.coerceIn(0f, 1f)
+        if (tk >= 1f) was.shader = null
+        if (gap > 0.5f && (tone != 0 || wasSolid != 0 && tk < 1f)) {
+            solid.color = if (tk < 1f) Retro.blend(if (wasSolid != 0) wasSolid else Retro.BG, if (tone != 0) tone else Retro.BG, tk) else tone
             c.drawRect(0f, 0f, w, gap, solid)
         }
         val k = if (bar > 0) (1f - gap / bar).coerceIn(0f, 1f) else 1f
         if (k <= 0.01f || height <= 0) return
+        if (was.shader != null) { was.alpha = (255 * k).toInt(); c.drawRect(0f, 0f, w, height.toFloat(), was) }
         val c0 = if (tone != 0) tone else Retro.BG
         if (fadeFor != height || fadeTone != c0) {
             fadeFor = height; fadeTone = c0
@@ -420,7 +467,7 @@ class TopFade(ctx: Context) : View(ctx) {
                 intArrayOf(Retro.withAlpha(c0, 0.86f), Retro.withAlpha(c0, 0.66f), Retro.withAlpha(c0, 0.3f), Retro.withAlpha(c0, 0f)),
                 floatArrayOf(0f, s * 0.75f, s, 1f), Shader.TileMode.CLAMP)
         }
-        fade.alpha = (255 * k).toInt()
+        fade.alpha = (255 * k * (if (was.shader != null) tk else 1f)).toInt()
         c.drawRect(0f, 0f, w, height.toFloat(), fade)
     }
 }
@@ -439,11 +486,9 @@ class ReadLine(ctx: Context) : View(ctx) {
     private var fadeTone = 0
     /** The fade in the page's colour before it changed, fading out under the new one. */
     private val wasPaint = Paint()
-    private var wasTone = 0
     private val toneK = Motion.text(1f)
     /** The loading bar's light: fading in as a page starts and out once it's loaded (never just gone). */
     private val loadA = Motion.text(0f)
-    private var lastLoad = 0f
     /** The read dot beside the name, easing in (and the name making room for it) rather than appearing. */
     private val markA = Motion.text(0f)
     /** The name dipping out and back as it changes to another site's. */
@@ -468,7 +513,7 @@ class ReadLine(ctx: Context) : View(ctx) {
     var tone = 0
         set(v) {
             if (field == v) return
-            if (fadeFor > 0 && isShown && Motion.on) { wasPaint.shader = fadePaint.shader; wasTone = fadeTone; toneK.snap(0f); toneK.to(1f) }
+            if (fadeFor > 0 && isShown && Motion.on) { wasPaint.shader = fadePaint.shader; toneK.snap(0f); toneK.to(1f) }
             field = v
             invalidate()
         }
@@ -530,7 +575,6 @@ class ReadLine(ctx: Context) : View(ctx) {
         if (k == loadK) return
         if (loadK < 0f && k >= 0f) clock.rest()
         loadK = k
-        if (k >= 0f) lastLoad = k
         loadA.to(if (k >= 0f) 1f else 0f)
         invalidate()
     }
