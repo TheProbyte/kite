@@ -18,6 +18,8 @@ class Tab(val id: Long, var url: String, var title: String) {
     var thumb: Bitmap? = null
     /** Its soft picture from last time (a few dozen pixels across, drawn frosted), until [thumb] is made. */
     var shot: Bitmap? = null
+    /** When the kept picture came back from the phone (uptime), so a card fades it in over its paper. */
+    var shotAt = 0L
     /** Names its kept picture across restarts ([id] is new each time Kite starts). */
     var key: String = Shots.newKey()
     var icon: Bitmap? = null
@@ -200,7 +202,11 @@ object Shots {
                 val o = android.graphics.BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
                 if (!f.exists()) null else android.graphics.BitmapFactory.decodeFile(f.path, o)?.let { t to it }
             }
-            if (got.isNotEmpty()) main.post { for ((t, b) in got) if (t.shot == null) t.shot = b; done() }
+            if (got.isNotEmpty()) main.post {
+                val at = android.os.SystemClock.uptimeMillis()
+                for ((t, b) in got) if (t.shot == null) { t.shot = b; t.shotAt = at }
+                done()
+            }
         }
     }
 

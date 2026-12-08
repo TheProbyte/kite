@@ -177,7 +177,17 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         addView(menuAt, LayoutParams(1, 1))
         build(true)
         // Tabs not loaded since a restart show their soft pictures from last time.
-        Shots.load(context, Tabs.all) { ride.invalidate(); morph.invalidate() }
+        // Each fades in over its card's paper as it arrives (CardArt.FADE_MS), drawn every frame while it does.
+        Shots.load(context, Tabs.all) {
+            val until = android.os.SystemClock.uptimeMillis() + CardArt.FADE_MS
+            val again = object : Runnable {
+                override fun run() {
+                    ride.invalidate(); morph.invalidate(); grid.invalidate()
+                    if (android.os.SystemClock.uptimeMillis() < until && isAttachedToWindow) postOnAnimation(this)
+                }
+            }
+            again.run()
+        }
         // Its own coming in carries the carousel up, so the cards don't rise a second time.
         ride.landed()
         reveal(0f)
@@ -1803,6 +1813,7 @@ class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) 
  * under it. [fit] 0 crops the page to fill the card; 1 fits its width (as on the screen).
  */
 class CardArt(private val d: Float) {
+
     private val pic = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1831,10 +1842,21 @@ class CardArt(private val d: Float) {
             dst.set(r.centerX() - w / 2, r.top, r.centerX() + w / 2, r.top + b.height * s)
             covered = dst.left <= r.left + 0.5f && dst.right >= r.right - 0.5f && dst.bottom >= r.bottom - 0.5f
         }
+        // A kept picture just back from the phone fades in over the card's paper (never a jump from one to the other).
+        val since = android.os.SystemClock.uptimeMillis() - t.shotAt
+        val arriving = b != null && b === t.shot && t.shotAt > 0L && since < FADE_MS && Motion.on
+        val k = if (arriving) (since / FADE_MS.toFloat()).let { it * it * (3 - 2 * it) } else 1f
+        if (arriving) covered = false
         // Under a picture that covers it all, nothing (faded, it would show through).
         if (!covered) { fill.color = Retro.withAlpha(Retro.SHEET, a); c.drawRect(r, fill) }
+        if (arriving && k < 1f) {
+            val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+            fill.color = Retro.withAlpha(tone, 0.14f * a * (1f - k))
+            c.drawRect(r, fill)
+            paper(c, t, r, tone, a * (1f - k))
+        }
         if (b != null && !t.blank) {
-            pic.alpha = (255 * a).toInt()
+            pic.alpha = (255 * a * k).toInt()
             c.drawBitmap(b, null, dst, pic)
         } else {
             val tone = Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
@@ -2045,6 +2067,8 @@ class CardArt(private val d: Float) {
     }
 
     companion object {
+        /** How long a kept picture takes to fade in over a card's paper. */
+        const val FADE_MS = 320L
         private val WIDTHS = floatArrayOf(1f, 0.93f, 0.97f, 0.58f)
         const val FROSTED = 0
         const val SHARP = 1
