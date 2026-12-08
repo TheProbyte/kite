@@ -287,6 +287,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val foot = if (t == null || t.blank || prefs.hideDock) 0 else bottom + reserve
         (stage.layoutParams as LayoutParams).let { if (it.bottomMargin != foot) { it.bottomMargin = foot; stage.layoutParams = it } }
         val show = melts()
+        // Running on under the line, the page is told the line is there (its safe area), for sites with a bar at the foot.
+        val safe = if (foot == 0 && show && t != null && !t.blank) bottom + lineRoom else 0
+        if (KiteWeb.foot != safe) { KiteWeb.foot = safe; shownWeb?.requestApplyInsets() }
         line.visibility = if (show) View.VISIBLE else View.GONE
         line.inset = bottom
         (line.layoutParams as LayoutParams).let { if (it.height != fadeRoom + lineRoom + bottom) { it.height = fadeRoom + lineRoom + bottom; line.layoutParams = it } }

@@ -55,6 +55,10 @@ object DebugHooks {
             "page" -> { tabs(0); browser(a) }
             "page_dark" -> { tabs(2); browser(a) }
             "page_reading" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500) }
+            "page_bar" -> {
+                Tabs.useDemo(listOf(Tabs.make("https://lumen.example/explore", "Explore · Lumen")), 0)
+                val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500)
+            }
             "reader" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoReader() }, 3000) }
             "this_site" -> {
                 tabs(0)

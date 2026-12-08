@@ -46,6 +46,29 @@ interface WebHost {
  * finger down ([onPull], in pixels) and says how far it went when let go ([onLetGo]).
  */
 class KiteWeb(ctx: Context) : WebView(ctx) {
+    companion object {
+        /**
+         * How much of the page's foot Kite's line covers (the navigation bar with it), told to the page as the screen's
+         * safe area. A site that keeps its own bar pinned to the bottom clear of a phone's home bar (`env(safe-area-inset-bottom)`)
+         * then sits it above the line; every other page still runs right to the bottom, with no gap.
+         */
+        var foot = 0
+        private const val QUOTE = 0x4b17f
+    }
+
+    override fun dispatchApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        if (foot <= 0) return super.dispatchApplyWindowInsets(insets)
+        val nav = insets.getInsets(android.view.WindowInsets.Type.navigationBars())
+        val b = maxOf(nav.bottom, foot)
+        val cut = insets.displayCutout
+        val safe = android.graphics.Insets.of(cut?.safeInsetLeft ?: 0, cut?.safeInsetTop ?: 0, cut?.safeInsetRight ?: 0, maxOf(cut?.safeInsetBottom ?: 0, b))
+        val out = android.view.WindowInsets.Builder(insets)
+            .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(nav.left, nav.top, nav.right, b))
+            .setDisplayCutout(android.view.DisplayCutout(safe, cut?.boundingRectLeft, cut?.boundingRectTop, cut?.boundingRectRight, cut?.boundingRectBottom))
+            .build()
+        return super.dispatchApplyWindowInsets(out)
+    }
+
     var pullable = false
     var onPull: ((Float) -> Unit)? = null
     var onLetGo: ((Float) -> Unit)? = null
@@ -82,7 +105,6 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
         override fun onGetContentRect(mode: android.view.ActionMode, view: View, out: android.graphics.Rect) = inner.onGetContentRect(mode, view, out)
     }
 
-    private companion object { const val QUOTE = 0x4b17f }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
