@@ -648,11 +648,14 @@ class TabGrid(ctx: Context) : View(ctx) {
                 }
                 if (mode == 0 && (abs(dx) > slop || abs(dy) > slop)) removeCallbacks(holdRun)
                 if (mode == 0) {
-                    if (abs(dy) > slop && abs(dy) > abs(dx)) { mode = 1; lastY = e.y }
-                    else if (abs(dx) > slop && abs(dx) > abs(dy) * 1.2f && downOn >= 0 && items[downOn] != null && swipeTab == null) {
+                    if (abs(dx) > slop && abs(dx) > abs(dy) * 1.2f && downOn >= 0 && items[downOn] != null && swipeTab == null) {
                         mode = 2; swipeTab = items[downOn]; swipe.snap(0f)
                         // Measured from here, so the card doesn't jump by the slop as the swipe is taken.
                         x0 = e.x
+                    } else if (abs(dx) > slop || abs(dy) > slop) {
+                        // Any other move is a scroll, never a tap: a slanted swipe from between the cards once left
+                        // a group when let go (read as a tap on nothing).
+                        mode = 1; lastY = e.y
                     }
                 }
                 if (mode == 1) {
@@ -690,7 +693,9 @@ class TabGrid(ctx: Context) : View(ctx) {
                         else { swipe.to(0f); swipeTab.let { t -> postDelayed({ if (swipeTab === t && abs(swipe.value) < 1f) swipeTab = null }, 400) } }
                         postInvalidateOnAnimation()
                     }
-                    else -> if (up && downOn >= 0 && hit(e.x, e.y) == downOn) {
+                    else -> if (!up || abs(e.x - x0) > slop || abs(e.y - y0) > slop || (downOn < 0 && e.eventTime - e.downTime > Motion.HOLD_MS)) {
+                        // Moved (a quick flick can end before a move is seen), or rested on nothing: not a tap.
+                    } else if (downOn >= 0 && hit(e.x, e.y) == downOn) {
                         Buzz.buzz(this, Buzz.Kind.TICK)
                         val t = items[downOn]
                         rectOf(downOn, r)
@@ -700,10 +705,10 @@ class TabGrid(ctx: Context) : View(ctx) {
                             g != null && grouped -> onGroup(g, RectF(r))
                             else -> onOpen(t, RectF(r))
                         }
-                    } else if (up && downOn < 0 && onTitle != null && e.y > top0 - scroll && e.y < top0 + headH - scroll) {
+                    } else if (downOn < 0 && onTitle != null && e.y > top0 - scroll && e.y < top0 + headH - scroll) {
                         Buzz.buzz(this, Buzz.Kind.TICK)
                         onTitle?.invoke()
-                    } else if (up && downOn < 0 && !grouped) {
+                    } else if (downOn < 0 && !grouped) {
                         // Inside a group, a tap on nothing goes back out.
                         Buzz.buzz(this, Buzz.Kind.TICK)
                         onOff()
