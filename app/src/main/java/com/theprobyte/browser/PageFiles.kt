@@ -32,10 +32,14 @@ object PageFiles {
     /**
      * Put into every page: a file the page made itself is let go a minute after the page says so, not at once. Sites
      * (Gemini's pictures among them) offer one as a download and let it go in the same moment, before Kite can read it;
-     * held a minute, the download is still there to save. Nothing is read: the page's files just last a little longer.
+     * held a minute, the download is still there to save. The name the page gives a download (its link's `download`)
+     * is noted beside it, since Android doesn't pass that on. Nothing is read: the page's files just last a little longer.
      */
     const val KEEP = "(function(){if(URL.__kiteKeeps)return;URL.__kiteKeeps=1;var r=URL.revokeObjectURL;" +
-        "URL.revokeObjectURL=function(u){setTimeout(function(){r.call(URL,u)},60000)}})()"
+        "URL.revokeObjectURL=function(u){setTimeout(function(){r.call(URL,u)},60000)};var n=URL.__kiteNames={};" +
+        "function note(a){if(a&&a.download&&a.href&&a.href.indexOf('blob:')==0)n[a.href]=String(a.download).slice(0,200)}" +
+        "var c=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){note(this);return c.apply(this,arguments)};" +
+        "document.addEventListener('click',function(e){note(e.target&&e.target.closest?e.target.closest('a[download]'):null)},true)})()"
 
     /** An ordinary download (http or https) handed to Android's DownloadManager, into Downloads; its name, or null if it couldn't start. */
     fun fetch(ctx: Context, url: String, agent: String, disposition: String?, mime: String?): String? {
@@ -67,7 +71,8 @@ object PageFiles {
         val key = "__kiteFile" + java.lang.Long.toHexString(java.security.SecureRandom().nextLong())
         // Read into the page's own memory under a name only Kite knows, then taken a piece at a time.
         val start = "(function(){var k='$key';fetch(${JSONObject.quote(url)}).then(function(r){return r.blob()}).then(function(b){" +
-            "var f=new FileReader();f.onload=function(){var s=String(f.result);window[k]={d:s.substring(s.indexOf(',')+1),t:b.type||'',o:0,s:0}};" +
+            "var f=new FileReader();f.onload=function(){var s=String(f.result);var m=(URL.__kiteNames||{})[${JSONObject.quote(url)}]||'';" +
+            "window[k]={d:s.substring(s.indexOf(',')+1),t:(b.type||'')+'\\n'+m,o:0,s:0}};" +
             "f.onerror=function(){window[k]={e:1}};f.readAsDataURL(b)}).catch(function(){window[k]={e:1}})})()"
         val poll = "(function(){var v=window['$key'];if(!v)return '';if(v.e){delete window['$key'];return 'E'}" +
             "if(!v.s){v.s=1;return 'T'+v.t}var p=v.d.substr(v.o,$PIECE);v.o+=p.length;if(!p){delete window['$key'];return 'Z'}return 'C'+p})()"
@@ -88,8 +93,9 @@ object PageFiles {
                     r.isEmpty() -> if (++tries > 600) fail(BROKEN) else main.postDelayed({ next() }, 100)
                     r == "E" -> fail(GONE)
                     r.startsWith("T") -> {
-                        val type = r.substring(1).ifEmpty { mime ?: "" }
-                        val n = nameFor(url, disposition, type)
+                        val type = r.substring(1).substringBefore('\n').ifEmpty { mime ?: "" }
+                        val given = r.substringAfter('\n', "").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(120)
+                        val n = if (given.isNotEmpty()) withEnding(given, type) else nameFor(url, disposition, type)
                         val made = create(ctx, n, type)
                         if (made == null) { fail(REFUSED); return@evaluateJavascript }
                         uri = made.first; out = made.second; name = n
@@ -130,6 +136,21 @@ object PageFiles {
             } catch (_: Exception) { false }
             main.post { done(if (ok) n else null, if (ok) null else REFUSED) }
         }
+    }
+
+    /** [name] with the ending its kind has, if it has none of its own. */
+    private fun withEnding(name: String, type: String): String {
+        if (name.substringAfterLast('.', "").length in 1..5) return name
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: return name
+        return "$name.$ext"
+    }
+
+    /** A file's name short enough for the pill: its middle let go, its ending kept. */
+    fun short(name: String): String {
+        if (name.length <= 26) return name
+        val dot = name.lastIndexOf('.').takeIf { it > 0 && name.length - it <= 6 } ?: name.length
+        val end = name.substring(dot)
+        return name.substring(0, 22 - end.length).trimEnd() + "…" + end
     }
 
     /** The name the site gave it, else "Kite" and the time, with the ending its kind has. */

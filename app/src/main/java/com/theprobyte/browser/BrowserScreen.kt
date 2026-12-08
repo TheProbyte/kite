@@ -1417,13 +1417,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             host.note("Saving it to Downloads")
             PageFiles.save(context, w, url, disposition, mime) { name, why ->
                 if (name == null) host.note(why ?: "That download couldn't be saved")
-                else host.undo.show("Saved $name to Downloads", "Show", forMs = 6000L) { downloads() }
+                else host.undo.show("Saved ${PageFiles.short(name)} to Downloads", "Show", forMs = 6000L) { downloads() }
             }
             return
         }
         if (!url.startsWith("http")) { host.note("Kite can't save that kind of download yet"); return }
         val name = PageFiles.fetch(context, url, agent, disposition, mime)
-        if (name != null) host.undo.show("Saving $name to Downloads", "Show", forMs = 6000L) { downloads() }
+        if (name != null) host.undo.show("Saving ${PageFiles.short(name)} to Downloads", "Show", forMs = 6000L) { downloads() }
         else host.note("That download couldn't start")
         // A page that was only the download (a new tab for it) goes again.
         if (t.web?.canGoBack() == false && t.opener != 0L && t.progress >= 100 && t.title.isEmpty()) close(t, quietly = true)

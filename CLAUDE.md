@@ -55,8 +55,8 @@ habits. Read this before changing anything.
   text from the selection, only when you tap it, and go to Notes alone (`quoteToNotes`, Notes' `QUOTE` extra). A picture
   or video a page makes itself (a `blob:` or `data:` download) is read back only when the page offers it as a download
   (`PageFiles`), into Downloads. For that, every page gets one more line (`PageFiles.KEEP`): a file it made is let
-  go a minute after it says so, since sites offer one and let it go in the same moment (Gemini's pictures); nothing is
-  read by it. A failed save says which step failed (`GONE`, `REFUSED`, `BROKEN`). Write it here (`ComposerSheet`) reads the focused box's words only as it opens and puts
+  go a minute after it says so, since sites offer one and let it go in the same moment (Gemini's pictures), and the
+  name it gives a download (its link's `download`) is noted beside it for the saved file; nothing else is read by it. A failed save says which step failed (`GONE`, `REFUSED`, `BROKEN`). Write it here (`ComposerSheet`) reads the focused box's words only as it opens and puts
   back only what you wrote; recent prompts stay in This site, on the phone, never for a private tab.
 - The new tab page's weather comes from Chime on the phone (`Outside`: its provider's `weather`, which answers only Kite
   signed with Chime's key): the sky's kind only. Kite asks nothing of the internet for it.

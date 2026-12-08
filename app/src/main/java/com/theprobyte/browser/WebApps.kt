@@ -291,11 +291,11 @@ class AppActivity : android.app.Activity(), WebHost {
         if (PageFiles.handles(url)) {
             val w = t.web ?: return
             undo.note("Saving it to Downloads")
-            PageFiles.save(this, w, url, disposition, mime) { n, why -> undo.note(if (n == null) why ?: "That download couldn't be saved" else "Saved $n to Downloads") }
+            PageFiles.save(this, w, url, disposition, mime) { n, why -> undo.note(if (n == null) why ?: "That download couldn't be saved" else "Saved ${PageFiles.short(n)} to Downloads") }
             return
         }
         if (!url.startsWith("http")) { undo.note("Kite can't save that kind of download yet"); return }
         val n = PageFiles.fetch(this, url, agent, disposition, mime)
-        undo.note(if (n != null) "Saving $n to Downloads" else "That download couldn't start")
+        undo.note(if (n != null) "Saving ${PageFiles.short(n)} to Downloads" else "That download couldn't start")
     }
 }
