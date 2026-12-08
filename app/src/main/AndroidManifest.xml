@@ -101,6 +101,17 @@
             </intent-filter>
         </activity>
 
+        <!-- A site from the home screen, as an app: its own window and place in Recents per address. Only Kite's own
+             home screen icons open it (not exported). -->
+        <activity
+            android:name=".AppActivity"
+            android:exported="false"
+            android:documentLaunchMode="intoExisting"
+            android:taskAffinity=""
+            android:autoRemoveFromRecents="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|navigation" />
+
         <!-- Keep running: only while a tab you chose is to carry on and Kite is in the background. -->
         <service android:name=".RunningService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

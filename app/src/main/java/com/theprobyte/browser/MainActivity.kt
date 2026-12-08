@@ -364,8 +364,10 @@ class MainActivity : Activity() {
         val text = words?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val url = if (i.dataString == text && (text.startsWith("http://") || text.startsWith("https://"))) text
             else Address.resolve(text, Engines.at(KiteApp.prefs(this).engine)) ?: return
+        // An icon added before sites opened as apps of their own: its own window now (and the icon is pointed there).
+        if (app) { launchOutside(WebApps.opens(this, url, Address.host(url))); WebApps.repoint(this); return }
         popTo { it is BrowserScreen }
-        if (app) b.openApp(url) else b.openOutside(url)
+        b.openOutside(url)
     }
 
     fun home(): BrowserScreen? = stack.firstOrNull() as? BrowserScreen

@@ -29,6 +29,22 @@ object PageFiles {
 
     fun handles(url: String) = url.startsWith("blob:") || url.startsWith("data:")
 
+    /** An ordinary download (http or https) handed to Android's DownloadManager, into Downloads; its name, or null if it couldn't start. */
+    fun fetch(ctx: Context, url: String, agent: String, disposition: String?, mime: String?): String? {
+        val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
+        return try {
+            val r = android.app.DownloadManager.Request(android.net.Uri.parse(url))
+                .setMimeType(mime)
+                .setTitle(name)
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
+            android.webkit.CookieManager.getInstance().getCookie(url)?.let { r.addRequestHeader("Cookie", it) }
+            r.addRequestHeader("User-Agent", agent)
+            ctx.getSystemService(android.app.DownloadManager::class.java).enqueue(r)
+            name
+        } catch (e: Exception) { null }
+    }
+
     /** Saves [url]'s file from [web]; [done] gets its name, or null if it couldn't be saved. On the main thread. */
     fun save(ctx: Context, web: WebView, url: String, disposition: String?, mime: String?, done: (String?) -> Unit) {
         if (url.startsWith("data:")) { fromData(ctx, url, disposition, done); return }

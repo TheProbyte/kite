@@ -259,3 +259,19 @@ window.__kitePick={
         return "(function(){var s=" + JSONArray(ok) + ";s.forEach(function(q){try{document.querySelectorAll(q).forEach(function(e){e.style.removeProperty('display');});}catch(x){}});})()"
     }
 }
+
+/** What a page asks for, in words ("your camera"), as Android's permissions and as what This site remembers it may use. */
+object Asking {
+    fun perms(what: String) = when (what) {
+        "where you are" -> listOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        "your camera" -> listOf(android.Manifest.permission.CAMERA)
+        "your microphone" -> listOf(android.Manifest.permission.RECORD_AUDIO)
+        else -> listOf(android.Manifest.permission.CAMERA, android.Manifest.permission.RECORD_AUDIO)
+    }
+    fun keys(what: String) = when (what) {
+        "where you are" -> setOf("location")
+        "your camera" -> setOf("camera")
+        "your microphone" -> setOf("microphone")
+        else -> setOf("camera", "microphone")
+    }
+}

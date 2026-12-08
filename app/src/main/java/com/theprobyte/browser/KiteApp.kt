@@ -22,6 +22,8 @@ class KiteApp : Application() {
     override fun onCreate() {
         super.onCreate()
         prefsInstance = Prefs(this)
+        // Home screen icons from before sites opened as apps of their own point at their own window.
+        Thread { WebApps.repoint(this) }.start()
         Retro.pureBlack(prefsInstance.pureBlack)
         if (prefsInstance.wallColors) Retro.applyRing(WallPalette.read(this))
         Page.frosted = prefsInstance.frostedDock

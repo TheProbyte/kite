@@ -61,6 +61,11 @@ object DebugHooks {
                 Tabs.useDemo(listOf(Tabs.make("https://lumen.example/explore", "Explore · Lumen")), 0)
                 val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500)
             }
+            "web_app" -> {
+                // A site from the home screen, as its own app (its own window over Kite's).
+                tabs(0); browser(a)
+                a.window.decorView.postDelayed({ a.startActivity(WebApps.opens(a, "https://lumen.example/explore", "Lumen")) }, 1200)
+            }
             "reader" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoReader() }, 3000) }
             "this_site" -> {
                 tabs(0)

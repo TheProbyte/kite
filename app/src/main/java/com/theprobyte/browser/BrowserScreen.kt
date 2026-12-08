@@ -1008,17 +1008,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     /** A site's icon on the home screen: its tab if one's open (else a new one), straight to the line, as an app. */
-    fun openApp(url: String) {
-        val site = Address.site(Address.host(url))
-        val i = Tabs.all.indexOfFirst { !it.isPrivate && !it.blank && Address.site(Address.host(it.url)) == site }
-        when {
-            i == Tabs.current -> {}
-            i >= 0 -> select(i)
-            else -> openOutside(url)
-        }
-        main.postDelayed({ hideDock() }, 320)
-    }
-
     /** Kite going to the background: the page rests, and what changed is kept. */
     fun paused() {
         if (Tabs.now?.keepRunning != true) shownWeb?.onPause()
@@ -1411,18 +1400,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         var answered = false
         val pageHost = Address.host(t.url)
         val site = pageHost.ifEmpty { "This page" }
-        val perms = when (what) {
-            "where you are" -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
-            "your camera" -> listOf(Manifest.permission.CAMERA)
-            "your microphone" -> listOf(Manifest.permission.RECORD_AUDIO)
-            else -> listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-        }
-        val keys = when (what) {
-            "where you are" -> setOf("location")
-            "your camera" -> setOf("camera")
-            "your microphone" -> setOf("microphone")
-            else -> setOf("camera", "microphone")
-        }
+        val perms = Asking.perms(what)
+        val keys = Asking.keys(what)
         // Allowed here before (and still by Android): it may, without the pill asking. Never in a private tab.
         val remembered = Sites.of(context, pageHost)
         if (!t.isPrivate && pageHost.isNotEmpty() && remembered.allowed.containsAll(keys) &&
@@ -1460,18 +1439,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             return
         }
         if (!url.startsWith("http")) { host.note("Kite can't save that kind of download yet"); return }
-        val name = URLUtil.guessFileName(url, disposition, mime)
-        try {
-            val r = DownloadManager.Request(Uri.parse(url))
-                .setMimeType(mime)
-                .setTitle(name)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            CookieManager.getInstance().getCookie(url)?.let { r.addRequestHeader("Cookie", it) }
-            r.addRequestHeader("User-Agent", agent)
-            context.getSystemService(DownloadManager::class.java).enqueue(r)
-            host.undo.show("Saving $name to Downloads", "Show", forMs = 6000L) { downloads() }
-        } catch (e: Exception) { host.note("That download couldn't start") }
+        val name = PageFiles.fetch(context, url, agent, disposition, mime)
+        if (name != null) host.undo.show("Saving $name to Downloads", "Show", forMs = 6000L) { downloads() }
+        else host.note("That download couldn't start")
         // A page that was only the download (a new tab for it) goes again.
         if (t.web?.canGoBack() == false && t.opener != 0L && t.progress >= 100 && t.title.isEmpty()) close(t, quietly = true)
     }
