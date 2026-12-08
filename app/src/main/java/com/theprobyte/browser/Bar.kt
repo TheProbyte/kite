@@ -501,6 +501,12 @@ class ReadLine(ctx: Context) : View(ctx) {
     private val markA = Motion.text(0f)
     /** The name dipping out and back as it changes to another site's. */
     private val sayA = Motion.leave(1f)
+    /** Held for a reload: the lock turning into a reload arrow that spins until the page is back (0 lock, 1 arrow). */
+    private val spinA = Motion.pop(0f)
+    private var spinning = false
+    private var turn = 0f
+    private var spunAt = 0L
+    private val settleSpin = Runnable { spunAt = 0L; reloaded() }
     private var saying: String? = null
     private var sayingWarn = false
     private var cut: CharSequence = ""
@@ -550,11 +556,54 @@ class ReadLine(ctx: Context) : View(ctx) {
         if (host == (saying ?: this.host) && warn == (if (saying != null) sayingWarn else this.warn)) return
         contentDescription = "$host. Bring the bar up"
         // Showing, the old name dips out and the new one comes back in its place; else it's simply the new one.
-        if (lit > 0.01f && isShown && Motion.on && this.host.isNotEmpty()) {
+        // (Never while it's hidden, under the tabs: it only moves as it's drawn, so it'd be left half gone.)
+        if (lit > 0.01f && alpha > 0f && isShown && Motion.on && this.host.isNotEmpty()) {
             saying = host; sayingWarn = warn
             sayA.to(0f)
         } else { this.host = host; this.warn = warn; saying = null; sayA.snap(1f) }
         go()
+    }
+
+    /** Reloading from a hold: the lock becomes a turning arrow, spinning until [reloaded]. */
+    fun reloading() {
+        removeCallbacks(settleSpin)
+        spunAt = android.os.SystemClock.uptimeMillis()
+        spinning = true
+        if (spinA.value < 0.05f) turn = 0f
+        spinA.to(1f)
+        if (!Motion.on) spinA.snap(1f)
+        invalidate()
+    }
+
+    /** The page is back: the arrow finishes its turn and settles back into the lock. */
+    fun reloaded() {
+        if (!spinning) return
+        // At least a turn, even for a page back at once, so the hold always shows it did something.
+        val left = 520L - (android.os.SystemClock.uptimeMillis() - spunAt)
+        if (left > 0L && Motion.on) { removeCallbacks(settleSpin); postDelayed(settleSpin, left); return }
+        spinning = false
+        spinA.to(0f)
+        if (!Motion.on) spinA.snap(0f)
+        invalidate()
+    }
+
+    /** Every change it's in the middle of, landed now: drawn for a picture of it, it's as it will be, never half faded. */
+    fun settle() {
+        saying?.let { n -> host = n; warn = sayingWarn; saying = null }
+        sayA.snap(1f)
+        spinning = false; spinA.snap(0f)
+        toneK.snap(1f); wasPaint.shader = null
+        loadA.snap(loadA.target)
+        markA.snap(markA.target)
+        clock.rest()
+    }
+
+    /** Drawn whole and still, as it is under a page that's back (lit, in the middle, every change landed): a picture of it. */
+    fun drawWhole(c: Canvas) {
+        settle()
+        val l = lit; val sl = slide
+        lit = 1f; slide = 0f
+        try { draw(c) } finally { lit = l; slide = sl }
     }
 
     /** Something here is moving: drawn again next frame. */
@@ -601,7 +650,10 @@ class ReadLine(ctx: Context) : View(ctx) {
         val foot = h - inset
         val dt = clock.dt()
         val now = clock.nowMs
-        var moving = toneK.step(dt, now) or loadA.step(dt, now) or markA.step(dt, now) or sayA.step(dt, now)
+        var moving = toneK.step(dt, now) or loadA.step(dt, now) or markA.step(dt, now) or sayA.step(dt, now) or spinA.step(dt, now)
+        // The arrow turns quickly while the page reloads, slowing as it settles back into the lock.
+        val sp = spinA.value.coerceIn(0f, 1.2f)
+        if (spinning || sp > 0.01f) { turn = (turn + dt * 520f * sp.coerceAtMost(1f)) % 360f; moving = true }
         // The name gone out: the new one in its place, coming back.
         saying?.let { n -> if (sayA.value <= 0.04f) { host = n; warn = sayingWarn; saying = null; sayA.to(1f); moving = true } }
         // The fade: clear at the top, deepening to the house background by the words and over the navigation bar,
@@ -653,7 +705,24 @@ class ReadLine(ctx: Context) : View(ctx) {
         }
         c.save()
         c.translate(off, 0f)
-        Glyphs.draw(c, if (warn) Glyphs.G.GLOBE else Glyphs.G.LOCK, x + 6 * d, cy, 13 * d, ink)
+        if (sp <= 0.01f) Glyphs.draw(c, if (warn) Glyphs.G.GLOBE else Glyphs.G.LOCK, x + 6 * d, cy, 13 * d, ink)
+        else {
+            // The lock shrinks away as the arrow grows in its place, turning (a pop: a little bigger as it arrives).
+            val inkA = ink.alpha
+            val k = sp.coerceIn(0f, 1f)
+            if (k < 1f) {
+                ink.alpha = (inkA * (1f - k)).toInt()
+                c.save(); c.scale(1f - 0.5f * k, 1f - 0.5f * k, x + 6 * d, cy)
+                Glyphs.draw(c, if (warn) Glyphs.G.GLOBE else Glyphs.G.LOCK, x + 6 * d, cy, 13 * d, ink)
+                c.restore()
+            }
+            ink.color = Retro.withAlpha(Retro.MUSTARD, a * say * k)
+            c.save()
+            c.rotate(turn, x + 6 * d, cy)
+            Glyphs.draw(c, Glyphs.G.RELOAD, x + 6 * d, cy, 14 * d * sp.coerceAtLeast(0.5f), ink)
+            c.restore()
+            ink.color = Retro.withAlpha(if (warn) Retro.BRICK else Retro.DIM, a * say)
+        }
         c.drawText(text, 0, text.length, x + 18 * d, cy + words.textSize * 0.35f, words)
         // Where you are on the page, as a scroll bar says it: a dot sliding down a short upright track beside
         // the site (never a line filling across, which reads as still loading).

@@ -37,7 +37,7 @@ object Help {
         "Pull past the top of a page" to "Reloads it: let go once the circle lights (Settings › Pages)",
         "Swipe up on the dock" to "Its glass turns into your tabs, following your finger; let go early and it sinks back. From the thin line too",
         "Hold the menu button" to "The menu opens under your thumb: slide onto what you want and let go",
-        "Hold the line" to "The site's name at the foot of the page takes you back to its top",
+        "Hold the line" to "The site's name at the foot of the page reloads it: its lock turns until the page is back",
         "Slide the line" to "Left or right along the site's name at the foot of the page: the next tab or the one before",
         "Flick the dock down" to "It melts into a soft fade with the site's name at the bottom; it also melts by itself after a few seconds (Settings › Pages)",
         "Tap the line" to "The site's name at the foot of the page brings the dock back up; it stays down otherwise, scrolling included",

@@ -149,10 +149,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         line.setOnClickListener { Buzz.buzz(it, Buzz.Kind.TICK); showDock() }
         // A swipe up from the line brings the tabs up, as from the dock.
         line.setOnTouchListener { v, e -> riser.onLine(v, e) }
-        // Holding the line goes back to the top of the page.
+        // Holding the line reloads the page: its lock turns into an arrow that spins until the page is back.
         line.setOnLongClickListener {
+            val w = shownWeb ?: return@setOnLongClickListener false
             Buzz.buzz(it, Buzz.Kind.LONG)
-            shownWeb?.let { w -> w.flingScroll(0, 0); w.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null) }
+            line.reloading()
+            removeCallbacks(lineGiveUp)
+            postDelayed(lineGiveUp, 10_000L)
+            w.reload()
             true
         }
         pullDot.alpha = 0f
@@ -687,9 +691,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             }
             c.restore()
         } else if (!dockShown && line.width > 0) {
+            // As it will be once the page is back: a name it was changing (while hidden under the tabs) already changed.
             c.save()
             c.translate(line.left.toFloat(), line.top.toFloat())
-            line.draw(c)
+            line.drawWhole(c)
             c.restore()
         }
         n.endRecording()
@@ -1623,8 +1628,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         leaveDot(from, 0.8f)
     }
 
-    /** The page reloaded by a pull has drawn: its dot leaves. */
+    /** A reload from the line that never says it's done (an error, no connection) still stops turning. */
+    private val lineGiveUp = Runnable { line.reloaded() }
+
+    /** The page reloaded by a pull (or a hold on the line) has drawn: its dot leaves, the line's arrow settles. */
     private fun pullDone() {
+        removeCallbacks(lineGiveUp)
+        line.reloaded()
         removeCallbacks(pullGiveUp)
         if (!spinning) return
         spinning = false
