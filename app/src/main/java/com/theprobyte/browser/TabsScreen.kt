@@ -269,6 +269,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.live = !t.blank && (t.web?.let { it.isLaidOut && it.contentHeight > 0 } == true)
         morph.zoom = true
         morph.dock = null
+        morph.foot = null
         morph.k = 0f
         morph.on = true
         morph.alpha = 1f
@@ -956,6 +957,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         var live = false
         /** The dock's buttons as they were when it was handed over (null: it was melted into the line). */
         var dock: android.graphics.RenderNode? = null
+        /** The page's dock (or line), carried at the card's foot as it grows into its page. */
+        var foot: android.graphics.RenderNode? = null
         val from = RectF()
         val to = RectF()
         private val now = RectF()
@@ -1012,7 +1015,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen)
             // The page's dock (or line) comes with it, at its foot and its width, so it's there as the page lands.
             val f = if (zoom) step(0.15f, 0.7f, kk) else 0f
-            val foot = if (f > 0f) browser.footPicture() else null
+            // Recorded once per grow (after the tab is chosen, so it says the right site), then only faded.
+            if (f > 0f && foot == null) foot = browser.footPicture()
+            val foot = if (f > 0f) foot else null
             if (foot != null && to.width() > 0f) {
                 val s = now.width() / to.width()
                 // Under a page that ends above the dock, the dock sits under the card, as it will under the page.
