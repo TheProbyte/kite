@@ -1407,6 +1407,16 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     override fun download(t: Tab, url: String, agent: String, disposition: String?, mime: String?) {
+        if (PageFiles.handles(url)) {
+            // Made inside the page (a picture or video it built): Kite saves it itself.
+            val w = t.web ?: run { host.note("That download couldn't start"); return }
+            host.note("Saving it to Downloads")
+            PageFiles.save(context, w, url, disposition, mime) { name ->
+                if (name == null) host.note("That download couldn't be saved")
+                else host.undo.show("Saved $name to Downloads", "Show", forMs = 6000L) { downloads() }
+            }
+            return
+        }
         if (!url.startsWith("http")) { host.note("Kite can't save that kind of download yet"); return }
         val name = URLUtil.guessFileName(url, disposition, mime)
         try {
