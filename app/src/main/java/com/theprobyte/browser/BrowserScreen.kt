@@ -293,7 +293,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // This site › Room for its bar: this one site's page ends just above the line.
         val room = t != null && !t.blank && prefs.hideDock && Sites.of(context, Address.host(t.url)).room
         // Not slid down a status bar's height near its top, so its foot (and the site's bar) ends right above the line.
-        if (roomNow != room) { roomNow = room; edge(false) }
+        if (roomNow != room) { roomNow = room; edge(false); pageColor() }
         val reserve = when {
             t == null || t.blank -> 0
             room -> lineRoom + fadeRoom / 3
@@ -782,10 +782,28 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Set by the tabs page: whether its moving card is drawing the page itself right now (then it isn't drawn here). */
     var cardHasPage: (() -> Boolean)? = null
 
+    /** Room for its bar: the room under the page, in the colour along the page's own foot, so page and line are one. */
+    private val roomPaint = Paint()
+
     override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean {
         // A page draws in one place a frame: while the tabs' moving card is it, it's left out here.
         if (child === stage && pictureBehind() && cardHasPage?.invoke() == true) return false
-        return super.drawChild(c, child, time)
+        val drew = super.drawChild(c, child, time)
+        if (child === stage && roomNow && roomPaint.color != 0) {
+            c.drawRect(stage.left.toFloat(), stage.bottom + stage.translationY, stage.right.toFloat(), height.toFloat(), roomPaint)
+        }
+        return drew
+    }
+
+    /** The colour along a picture of the page's foot: its last row at both edges (a bar of the site's sits mid-way). */
+    private fun footOf(b: Bitmap): Int {
+        val y = b.height - 1
+        var r = 0; var g = 0; var bl = 0; var n = 0
+        for (f in floatArrayOf(0.03f, 0.06f, 0.94f, 0.97f)) {
+            val p = b.getPixel((b.width * f).toInt().coerceIn(0, b.width - 1), y)
+            r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++
+        }
+        return Color.rgb(r / n, g / n, bl / n)
     }
 
     private var liveNode: android.graphics.RenderNode? = null
@@ -1160,6 +1178,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                     val kept = bmp.copy(Bitmap.Config.RGB_565, false) ?: bmp
                     if (kept !== bmp) bmp.recycle()
                     t.thumb = kept
+                    // The picture reaches the page's foot (not the screenshots' top alone): its colour there, for the room under it.
+                    if (bottomEdge == stageAt[1] + stage.height) { t.footTone = footOf(kept); if (t === Tabs.now && roomNow) pageColor(t) }
                     
                     Shots.keep(context, t, kept)
                 }
@@ -1315,7 +1335,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     fun pageColor(t: Tab? = Tabs.now) {
         val tone = if (prefs.pageColor && t != null && !t.blank) Retro.pageTone(t.tint) else 0
         (dock.background as? Glass)?.fill = Retro.withAlpha(if (tone != 0) tone else Retro.SHEET, 0.96f)
-        line.tone = tone
+        // Under a page that ends above the line (Room for its bar), the line fades in the colour along the page's foot,
+        // over the room filled with it: no edge between the page and the line.
+        val foot = if (roomNow && t != null && !t.blank) (if (t.footTone != 0) t.footTone else t.tint) else 0
+        roomPaint.color = if (foot != 0) foot or (0xff shl 24) else Retro.BG
+        line.tone = if (roomNow) roomPaint.color else tone
+        invalidate()
     }
 
     /** Dark icons over a light page colour, light ones otherwise. */

@@ -25,6 +25,8 @@ class Tab(val id: Long, var url: String, var title: String) {
     var icon: Bitmap? = null
     /** Keep running: its page carries on out of sight and with Kite in the background ([KeepRunning]). */
     var keepRunning = false
+    /** The colour along the foot of its page as last seen (memory only): what fills the room under a page with a bar. */
+    var footTone = 0
     var progress = 100
     /** Trackers kept away on this page (since it last started loading). */
     @Volatile var blocked = 0
