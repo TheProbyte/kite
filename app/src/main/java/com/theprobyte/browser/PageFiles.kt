@@ -30,12 +30,16 @@ object PageFiles {
     fun handles(url: String) = url.startsWith("blob:") || url.startsWith("data:")
 
     /**
-     * Put into every page: a file the page made itself is let go a minute after the page says so, not at once. Sites
-     * (Gemini's pictures among them) offer one as a download and let it go in the same moment, before Kite can read it;
-     * held a minute, the download is still there to save. The name the page gives a download (its link's `download`)
-     * is noted beside it, since Android doesn't pass that on. Nothing is read: the page's files just last a little longer.
+     * Put into every page: a file the page makes itself is held for 2 minutes by Kite's line (`__kiteBlobs`), and let
+     * go a minute after the page says so, not at once. Sites (Gemini's pictures among them) offer one as a download and
+     * let it go in the same moment, sometimes in a way nothing can slow down, and may not let their own page read it back
+     * by its address; held, the download is still there to save. The name the page gives a download (its link's
+     * `download`) is noted beside it, since Android doesn't pass that on. Nothing is read: the page's files just last a
+     * little longer.
      */
-    const val KEEP = "(function(){if(URL.__kiteKeeps)return;URL.__kiteKeeps=1;var r=URL.revokeObjectURL;" +
+    const val KEEP = "(function(){if(URL.__kiteKeeps)return;URL.__kiteKeeps=1;var r=URL.revokeObjectURL,mk=URL.createObjectURL," +
+        "b=URL.__kiteBlobs={};URL.createObjectURL=function(o){var u=mk.apply(URL,arguments);try{if(o instanceof Blob){b[u]=o;" +
+        "setTimeout(function(){delete b[u]},120000)}}catch(e){}return u};" +
         "URL.revokeObjectURL=function(u){setTimeout(function(){r.call(URL,u)},60000)};var n=URL.__kiteNames={};" +
         "function note(a){if(a&&a.download&&a.href&&a.href.indexOf('blob:')==0)n[a.href]=String(a.download).slice(0,200)}" +
         "var c=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){note(this);return c.apply(this,arguments)};" +
@@ -61,20 +65,25 @@ object PageFiles {
     const val GONE = "The page let go of that file before Kite could save it"
     const val REFUSED = "Downloads wouldn't take that file"
     const val BROKEN = "That file couldn't be read from the page"
+    const val ELSEWHERE = "That file was made in a part of the page Kite can't reach"
 
     /**
-     * Saves [url]'s file from [web]; [done] gets its name, or null and what went wrong ([GONE], [REFUSED], [BROKEN]).
+     * Saves [url]'s file from [web]; [done] gets its name, or null and what went wrong ([GONE], [REFUSED], [BROKEN],
+     * [ELSEWHERE]). The file is taken from what KEEP holds, or else read back by its address.
      * On the main thread.
      */
     fun save(ctx: Context, web: WebView, url: String, disposition: String?, mime: String?, done: (String?, String?) -> Unit) {
         if (url.startsWith("data:")) { fromData(ctx, url, disposition, done); return }
         val key = "__kiteFile" + java.lang.Long.toHexString(java.security.SecureRandom().nextLong())
         // Read into the page's own memory under a name only Kite knows, then taken a piece at a time.
-        val start = "(function(){var k='$key';fetch(${JSONObject.quote(url)}).then(function(r){return r.blob()}).then(function(b){" +
-            "var f=new FileReader();f.onload=function(){var s=String(f.result);var m=(URL.__kiteNames||{})[${JSONObject.quote(url)}]||'';" +
+        val q = JSONObject.quote(url)
+        val start = "(function(){var k='$key',u=$q,h=(URL.__kiteBlobs||{})[u];var w=h?Promise.resolve(h):fetch(u).then(function(r){return r.blob()});" +
+            "w.then(function(b){" +
+            "var f=new FileReader();f.onload=function(){var s=String(f.result);var m=(URL.__kiteNames||{})[u]||'';" +
             "window[k]={d:s.substring(s.indexOf(',')+1),t:(b.type||'')+'\\n'+m,o:0,s:0}};" +
-            "f.onerror=function(){window[k]={e:1}};f.readAsDataURL(b)}).catch(function(){window[k]={e:1}})})()"
-        val poll = "(function(){var v=window['$key'];if(!v)return '';if(v.e){delete window['$key'];return 'E'}" +
+            "f.onerror=function(){window[k]={e:1}};f.readAsDataURL(b)}).catch(function(){var o='';try{o=new URL(u.substring(5)).origin}catch(e){}" +
+            "window[k]={e:o&&o!=location.origin?2:1}})})()"
+        val poll = "(function(){var v=window['$key'];if(!v)return '';if(v.e){delete window['$key'];return v.e==2?'X':'E'}" +
             "if(!v.s){v.s=1;return 'T'+v.t}var p=v.d.substr(v.o,$PIECE);v.o+=p.length;if(!p){delete window['$key'];return 'Z'}return 'C'+p})()"
         web.evaluateJavascript(start, null)
         var out: OutputStream? = null
@@ -92,6 +101,7 @@ object PageFiles {
                 when {
                     r.isEmpty() -> if (++tries > 600) fail(BROKEN) else main.postDelayed({ next() }, 100)
                     r == "E" -> fail(GONE)
+                    r == "X" -> fail(ELSEWHERE)
                     r.startsWith("T") -> {
                         val type = r.substring(1).substringBefore('\n').ifEmpty { mime ?: "" }
                         val given = r.substringAfter('\n', "").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(120)
