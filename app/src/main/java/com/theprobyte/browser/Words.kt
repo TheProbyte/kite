@@ -35,7 +35,7 @@ object Help {
         "Hold the address" to "Copy or share the page's link, change it, or go to what's copied",
         "Hold a link or a picture" to "Peek at it over this page, open it in a new tab or behind this one, copy or share it, save a picture",
         "Pull past the top of a page" to "Reloads it: let go once the circle lights (Settings › Pages)",
-        "Swipe up on the dock" to "Its glass turns into your tabs, following your finger; let go early and it sinks back. From the thin line too",
+        "Swipe up on the dock" to "The page shrinks into its card, following your finger, as the dock sinks away; let go early and it grows back. From the thin line too",
         "Hold the menu button" to "The menu opens under your thumb: slide onto what you want and let go",
         "Hold the line" to "The site's name at the foot of the page reloads it: its lock turns until the page is back",
         "Slide the line" to "Left or right along the site's name at the foot of the page: the next tab or the one before",

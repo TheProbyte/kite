@@ -46,8 +46,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         private const val SHOW_TABS = 0x4b17e
         /** Notes' extra for words sent as a quote (the rest of the text is the link). */
         private const val QUOTE = "com.theprobyte.notes.extra.QUOTE"
-        /** How far the tabs come in before the dock itself is gone (its drawing, carried up, fades in over it). */
-        const val HANDOVER = 0.12f
+        /** Below this far in, the tabs page draws nothing of its own: the browser, dock and all, is simply itself. */
+        const val SHOWN = 0.001f
         /** The dock's grip, told apart from its buttons. */
         private const val GRIP = "grip"
     }
@@ -347,9 +347,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.scaleX = 1f - 0.45f * k
         dock.scaleY = 1f - 0.55f * k
         dock.translationY = k * 10 * d
-        // Handed to the tabs page, the dock is drawn by it (shrinking into the middle card): here it stays for the first
-        // stretch only, fading as the drawing takes over, so a swipe taken back down there finds the dock itself.
-        val here = if (handed) (1f - liftK / HANDOVER).coerceIn(0f, 1f) else (1f - liftK * 4f).coerceIn(0f, 1f)
+        // Handed to the tabs page, the dock is drawn by it (sinking away where it is as the page shrinks out of it), so it
+        // isn't here too, nor in the picture of the page that shrinks; back at the start, it's the dock itself again.
+        val here = if (handed) (if (liftK <= SHOWN) 1f else 0f) else (1f - liftK * 4f).coerceIn(0f, 1f)
         dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f) * here
         // The line comes in from nothing as the dock melts: under a dock that's up, nothing of it is drawn.
         line.lit = k.coerceIn(0f, 1f)
@@ -651,15 +651,16 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     var handed = false
         set(v) { if (field != v) { field = v; applyMelt(meltK) } }
 
-    /** What's on the dock (its buttons and grip, not its glass), kept as a drawing for the tabs page to carry up. */
+    /** The dock (its glass and buttons, not its grip), kept as a drawing for the tabs page to sink away. */
     private var dockNode: android.graphics.RenderNode? = null
 
-    /** Records the dock's buttons as they are now, at their own size; null while it's melted into the line. */
+    /** Records the dock as it is now, at its own size; null while it's melted into the line. */
     fun dockPicture(): android.graphics.RenderNode? {
         if (!dockUp || dock.width == 0 || dock.height == 0) return null
         val n = dockNode ?: android.graphics.RenderNode("dock").also { dockNode = it }
         n.setPosition(0, 0, dock.width, dock.height)
         val c = n.beginRecording()
+        dock.background?.let { it.setBounds(0, 0, dock.width, dock.height); it.draw(c) }
         for (i in 0 until dock.childCount) {
             val v = dock.getChildAt(i)
             // The grip isn't seen on the dock itself (its glass), so it isn't in a picture of it either.
