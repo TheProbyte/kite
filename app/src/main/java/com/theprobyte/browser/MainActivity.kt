@@ -43,6 +43,11 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
             if (v <= 0f) clipToOutline = false else invalidateOutline()
         }
 
+    private companion object {
+        /** The blurs are made this many times smaller than the screen. */
+        const val SMALL = 4
+    }
+
     // ---- Frosted, while a glass screen is open over it ----
     // The blur is made once at two strengths and kept; frosting fades from the sharp screen through
     // the soft blur to the deep one, so no frame of an opening has to blur the whole screen afresh.
@@ -78,17 +83,34 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
      */
     fun sharpPicture(): android.graphics.RenderNode? = if (frostK > 0f) sharpNode?.takeIf { it.hasDisplayList() } else null
 
+    /** How dark it goes when all the way frosted (a sheet brings its own shade, so it frosts with none). */
+    var frostDim = 0.42f
+        set(v) { field = v; mixFrost() }
+
+    /** While the sharp picture is being recorded: sheets and menus open on it are left out, and drawn over the frost. */
+    private var recording = false
+
+    private fun overlay(v: View) = v is Sheet || v is MenuPop
+
+    override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean =
+        if (recording && overlay(child)) false else super.drawChild(c, child, time)
+
     private fun mixFrost() {
         val k = frostK
         plainNode?.alpha = if (k <= 0.5f) 1f else 0f
         softNode?.alpha = if (k >= 1f) 0f else (k * 2f).coerceAtMost(1f)
         deepNode?.alpha = ((k - 0.5f) * 2f).coerceIn(0f, 1f)
         // Dimmed toward the background, as if seen through smoked glass.
-        dimNode?.alpha = 0.42f * k
+        dimNode?.alpha = frostDim * k
     }
 
+    /** A blur, made at a quarter of the screen's size (16 times fewer pixels to blur) and drawn back at full size. */
     private fun blurNode(name: String, r: Float) = android.graphics.RenderNode(name).apply {
-        if (r > 0f) setRenderEffect(android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP))
+        if (r > 0f) {
+            setRenderEffect(android.graphics.RenderEffect.createBlurEffect(r / SMALL, r / SMALL, android.graphics.Shader.TileMode.CLAMP))
+            pivotX = 0f; pivotY = 0f
+            scaleX = SMALL.toFloat(); scaleY = SMALL.toFloat()
+        }
     }
 
     override fun draw(c: android.graphics.Canvas) {
@@ -97,14 +119,23 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
         val sharp = sharpNode ?: android.graphics.RenderNode("sharp").also { sharpNode = it }
         sharp.setPosition(0, 0, width, height)
         val rc = sharp.beginRecording()
-        super.draw(rc)
+        recording = true
+        try { super.draw(rc) } finally { recording = false }
         sharp.endRecording()
         val plain = plainNode ?: blurNode("plain", 0f).also { plainNode = it }
         val soft = softNode ?: blurNode("soft", 9 * d).also { softNode = it }
         val deep = deepNode ?: blurNode("deep", 24 * d).also { deepNode = it }
-        for (n in arrayOf(plain, soft, deep)) {
-            n.setPosition(0, 0, width, height)
-            n.beginRecording().drawRenderNode(sharp)
+        plain.setPosition(0, 0, width, height)
+        plain.beginRecording().drawRenderNode(sharp)
+        plain.endRecording()
+        c.drawRenderNode(plain)
+        val sw = (width + SMALL - 1) / SMALL
+        val sh = (height + SMALL - 1) / SMALL
+        for (n in arrayOf(soft, deep)) {
+            n.setPosition(0, 0, sw, sh)
+            val bc = n.beginRecording()
+            bc.scale(1f / SMALL, 1f / SMALL)
+            bc.drawRenderNode(sharp)
             n.endRecording()
             c.drawRenderNode(n)
         }
@@ -115,6 +146,9 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
         dim.endRecording()
         c.drawRenderNode(dim)
         mixFrost()
+        // A sheet or menu open on this screen sits sharp over its frost.
+        val at = drawingTime
+        for (i in 0 until childCount) getChildAt(i).let { if (overlay(it) && it.visibility == View.VISIBLE) super.drawChild(c, it, at) }
     }
 
     /** True if the screen handled back itself (closing a sheet, say). */

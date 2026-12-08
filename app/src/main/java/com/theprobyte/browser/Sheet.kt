@@ -581,7 +581,13 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
     private val rise = Motion.sheet(0f)
     private var riser: Motion.Runner? = null
     private var travel = 600 * d
-    private var behind: List<View> = emptyList()
+    /** The screen the sheet is open on, frosted from its own kept blurs as the panel rises ([Screen.frost]). */
+    private val screen get() = parent as? Screen
+
+    private companion object {
+        /** How frosted the screen under an open sheet is (between the soft blur and the deep one). */
+        const val FROST = 0.8f
+    }
 
     init {
         setBackgroundColor(Retro.withAlpha(Retro.BG, 0.42f))
@@ -613,11 +619,30 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
 
     fun open() {
         alpha = 0f
-        animate().alpha(1f).setDuration(200).setStartDelay(0).start()
         panel.translationY = 600 * d
         rise.snap(0f)
+        on = screen
+        on?.frostDim = 0f
         springUp()
-        blurBehind(true)
+    }
+
+    /**
+     * The panel moved: the screen under it is as frosted as the panel is up (rising, pulled down, leaving), so the
+     * blur and the shade move with the glass, never on a clock of their own.
+     */
+    private fun moved() {
+        val k = (1f - panel.translationY / travel).coerceIn(0f, 1f)
+        if (!closing) alpha = (k * 2.2f).coerceAtMost(1f)
+        on?.frost = FROST * k
+    }
+
+    /** The screen it's open on, kept from when it was put there (it's still frosted back as it goes). */
+    private var on: Screen? = null
+
+    override fun onDetachedFromWindow() {
+        on?.let { it.frost = 0f; it.frostDim = 0.42f }
+        on = null
+        super.onDetachedFromWindow()
     }
 
     /** Up into place on the sheet spring, from wherever the panel is now. */
@@ -626,56 +651,32 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
         travel = maxOf(panel.height.toFloat(), 600 * d)
         rise.snap((1f - panel.translationY / travel).coerceIn(0f, 1f))
         rise.to(1f)
-        riser = Motion.run(panel, rise, { v -> panel.translationY = (1f - v) * travel })
+        riser = Motion.run(panel, rise, { v -> panel.translationY = (1f - v) * travel; moved() })
     }
 
-    fun close() {
+    /** Closes it, carrying on down at [speed] (pixels a second) from a flick. */
+    fun close(speed: Float = 0f) {
         if (closing) return
         closing = true
         riser?.cancel()
         onClosed()
-        blurBehind(false)
-        // Down and away on the leave spring, from wherever it is (mid-pull, say); taken out once it's gone.
+        // Down and away on the leave spring, from wherever it is (mid-pull, say), at the speed it was flicked; taken out
+        // once it's gone.
         animate().cancel()
         val from = alpha
         val travelOut = panel.height.toFloat() + 40 * d
         val startY = panel.translationY
         val out = Motion.leave(0f)
+        out.snap(0f, (speed / (travelOut - startY).coerceAtLeast(1f)).coerceIn(0f, 12f))
         out.to(1f)
         var gone = false
         val remove = { if (!gone) { gone = true; (parent as? ViewGroup)?.removeView(this) } }
         Motion.run(this, out, { k ->
             panel.translationY = startY + (travelOut - startY) * k
             alpha = from * (1f - k)
+            moved()
         }, remove)
         postDelayed(remove, 600)
-    }
-
-    /** The screen under the sheet goes soft as it rises, and sharp again as it leaves. */
-    private var blurRun: android.animation.ValueAnimator? = null
-    private var blurNow = 0f
-
-    private fun blurBehind(on: Boolean) {
-        val p = parent as? ViewGroup ?: return
-        if (on) behind = (0 until p.childCount).map { p.getChildAt(it) }.filter { it !== this && it !is Sheet && it.visibility == View.VISIBLE }
-        val views = behind
-        if (views.isEmpty()) return
-        // Closed while still opening: the opening stops where it is (else its last frames put the blur back for good).
-        blurRun?.cancel()
-        val a = android.animation.ValueAnimator.ofFloat(blurNow, if (on) 1f else 0f)
-        blurRun = a
-        a.duration = if (on) 320L else 220L
-        a.interpolator = DecelerateInterpolator(1.6f)
-        a.addUpdateListener {
-            blurNow = it.animatedValue as Float
-            val r = 14f * d * blurNow
-            val fx = if (r < 0.5f) null else android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)
-            for (v in views) v.setRenderEffect(fx)
-        }
-        if (!on) a.addListener(object : android.animation.AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: android.animation.Animator) { for (v in views) v.setRenderEffect(null) }
-        })
-        a.start()
     }
 
     // ---- Pull down to close ----
@@ -704,6 +705,8 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
                 val dx = abs(e.rawX - downX)
                 if (!dragging && !inList && dy > slop + 4 * d && dy > dx * 1.4f && e.y > panel.top) {
                     dragging = true
+                    // Measured from here, so the panel doesn't jump by the slop as the pull is taken.
+                    downY = e.rawY - panel.translationY
                     vt = VelocityTracker.obtain()
                     return true
                 }
@@ -722,13 +725,15 @@ open class Sheet(ctx: Context, private val onClosed: () -> Unit = {}) : FrameLay
                 val dy = (e.rawY - downY).coerceAtLeast(0f)
                 panel.translationY = dy
                 background?.alpha = (255 * (1f - dy / (panel.height.coerceAtLeast(1)))).toInt().coerceIn(0, 255)
+                moved()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 vt?.computeCurrentVelocity(1000)
-                val v = (vt?.yVelocity ?: 0f) / d
+                val px = vt?.yVelocity ?: 0f
+                val v = px / d
                 vt?.recycle(); vt = null
                 dragging = false
-                if (panel.translationY > 100 * d || v > 900) close()
+                if (panel.translationY > 100 * d || v > 900) close(px.coerceAtLeast(0f))
                 else {
                     springUp()
                     background?.alpha = 255
