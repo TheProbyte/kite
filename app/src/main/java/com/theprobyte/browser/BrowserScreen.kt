@@ -49,8 +49,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         private const val QUOTE = "com.theprobyte.notes.extra.QUOTE"
         /** Below this far in, the tabs page draws nothing of its own: the browser, dock and all, is simply itself. */
         const val SHOWN = 0.001f
-        /** The dock's grip, told apart from its buttons. */
-        private const val GRIP = "grip"
     }
 
     private val d = resources.displayMetrics.density
@@ -133,11 +131,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.background = Glass(26 * d, d, Retro.withAlpha(Retro.SHEET, 0.96f), Glass.Depth.PANEL)
         dock.setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
         dock.isClickable = true
-        // A small grip at the top: the dock can be flicked down into the line.
-        dock.addView(View(context).apply {
-            tag = GRIP
-            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 2 * d; setColor(Retro.withAlpha(Retro.INK, 0.2f)) }
-        }, LinearLayout.LayoutParams((36 * d).toInt(), (4 * d).toInt()).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = (8 * d).toInt(); topMargin = (-4 * d).toInt() })
         backButton.size = 48
         menuButton.size = 48
         bar.gravity = Gravity.CENTER_VERTICAL
@@ -377,8 +370,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f) * here
         // The line comes in from nothing as the dock melts: under a dock that's up, nothing of it is drawn.
         line.lit = k.coerceIn(0f, 1f)
-        // The line (and its fade) goes as the page shrinks into its card, part of it, never gone at the first touch.
-        line.alpha = (1f - liftK * 1.6f).coerceIn(0f, 1f)
+        // Once the page is shrinking into its card, the card carries the line (and its fade) at its foot, so it shrinks
+        // and fades with the page rather than being covered by it; back at the start it's the line itself again.
+        line.alpha = if (handed) (if (liftK <= SHOWN) 1f else 0f) else (1f - liftK * 1.6f).coerceIn(0f, 1f)
     }
 
     private fun scrolledBy(y: Int, dy: Int) {
@@ -675,7 +669,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     var handed = false
         set(v) { if (field != v) { field = v; applyMelt(meltK) } }
 
-    /** The dock (its glass and buttons, not its grip), kept as a drawing for the tabs page to sink away. */
+    /** The dock (its glass and buttons), kept as a drawing for the tabs page while its own dock isn't laid out yet. */
     private var dockNode: android.graphics.RenderNode? = null
 
     /** Records the dock as it is now, at its own size; null while it's melted into the line. */
@@ -687,8 +681,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.background?.let { it.setBounds(0, 0, dock.width, dock.height); it.draw(c) }
         for (i in 0 until dock.childCount) {
             val v = dock.getChildAt(i)
-            // The grip isn't seen on the dock itself (its glass), so it isn't in a picture of it either.
-            if (v.visibility != View.VISIBLE || v.tag == GRIP) continue
+            if (v.visibility != View.VISIBLE) continue
             c.save()
             c.translate(v.left.toFloat(), v.top.toFloat())
             v.draw(c)
@@ -701,8 +694,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private var footNode: android.graphics.RenderNode? = null
 
     /**
-     * What sits at the foot of the page, the dock or the line, drawn as it is now in the browser's own place (whatever
-     * its fade), for a tab growing into its page to carry at its foot, so it's already there when the page lands.
+     * What sits at the foot of the page under the dock: the line (its fade alone under a dock that's up), drawn as it
+     * is now in the browser's own place, for the card to carry at its foot as the page shrinks into it or grows out of
+     * it. The dock itself isn't in it: the tabs page's dock morphs into it and out of it.
      */
     fun footPicture(): android.graphics.RenderNode? {
         if (width == 0 || height == 0) return null
@@ -716,21 +710,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             line.drawWhole(c, lit = 0f)
             c.restore()
         }
-        // The dock as it will be once the page is back (even while it's handed to the tabs page and not shown here).
-        if (dockShown && dock.width > 0) {
-            c.save()
-            c.translate(dock.left.toFloat(), dock.top.toFloat())
-            dock.background?.let { it.setBounds(0, 0, dock.width, dock.height); it.draw(c) }
-            for (i in 0 until dock.childCount) {
-                val v = dock.getChildAt(i)
-                if (v.visibility != View.VISIBLE || v.tag == GRIP) continue
-                c.save()
-                c.translate(v.left.toFloat(), v.top.toFloat())
-                v.draw(c)
-                c.restore()
-            }
-            c.restore()
-        } else if (!dockShown && line.width > 0) {
+        if (!dockShown && line.width > 0) {
             // As it will be once the page is back: a name it was changing (while hidden under the tabs) already changed.
             c.save()
             c.translate(line.left.toFloat(), line.top.toFloat())
@@ -756,6 +736,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }
         place(backButton, back); place(pill, pillOut); place(menuButton, menu)
     }
+
+    /** The dock's glass colour (the page's own with Settings › Look › Page's colour), for the tabs page's dock to ease from and into. */
+    fun dockFill(): Int = (dock.background as? Glass)?.fill ?: Retro.withAlpha(Retro.SHEET, 0.96f)
 
     /** Whether the dock is up (else the line). */
     val dockUp get() = dockShown && dock.visibility == View.VISIBLE
