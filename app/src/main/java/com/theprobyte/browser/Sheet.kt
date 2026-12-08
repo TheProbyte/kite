@@ -106,6 +106,9 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         return (a[0] - b[0] + v.width / 2f) to (a[1] - b[1] + v.height / 2f)
     }
 
+    /** The frost is drawn again as the content moves under it. */
+    private val scrolled = android.view.ViewTreeObserver.OnScrollChangedListener { if (frosted) invalidate() }
+
     init {
         holder.orientation = LinearLayout.VERTICAL
         holder.gravity = if (bottomAlign) Gravity.BOTTOM else Gravity.TOP
@@ -128,7 +131,11 @@ class Page(ctx: Context, bottomAlign: Boolean = true) : FrameLayout(ctx) {
         dock.isClickable = true
         addView(dock, LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
         // The frost is redrawn as the content moves under it.
-        scroll.viewTreeObserver.addOnScrollChangedListener { if (frosted) invalidate() }
+        // Listened to only while the page is on the window, so a page that's gone is let go and not told of every scroll.
+        scroll.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnScrollChangedListener(scrolled) }
+            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnScrollChangedListener(scrolled) }
+        })
     }
 
     // ---- The frosted dock ----
