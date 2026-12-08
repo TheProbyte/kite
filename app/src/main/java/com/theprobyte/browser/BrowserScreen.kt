@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
@@ -736,6 +737,79 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Where the page is, for a tab to grow into. */
     fun pageRect(out: RectF) = out.set(stage.left.toFloat(), stage.top.toFloat(), stage.right.toFloat(), stage.bottom.toFloat())
 
+    // ---- Under the tabs page ----
+    // A page draws in one place a frame. Under the tabs page that place is the moving card (the page shrinking into it,
+    // growing out of it, live), so the frost behind is made from the page's picture, taken as the tabs came up: there
+    // from the first frame, never a plain blur waiting for the page to come back to it once the card stops.
+
+    /** Where the picture of the page was taken from, in the window (see [thumbNow]). */
+    private val thumbAt = Rect()
+    private var thumbOf: Tab? = null
+    private val behindPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val behindDst = RectF()
+    private val behindAt = IntArray(2)
+
+    /** The tabs page is over the browser (set by it as it comes and goes). */
+    var underTabs = false
+
+    /** Whether the page itself is drawn in the moving card, and its picture in the frost. */
+    private fun pictureBehind(): Boolean = underTabs && shownWeb != null && Tabs.now?.blank == false
+
+    override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean {
+        if (child === stage && pictureBehind() && c.isHardwareAccelerated && sharpRecording) { drawBehind(c); return false }
+        return super.drawChild(c, child, time)
+    }
+
+    /** The page's picture where the page is (or, with none, a quiet wash in its colour): what the frost is made from. */
+    private fun drawBehind(c: android.graphics.Canvas) {
+        val t = Tabs.now
+        val b = t?.thumb?.takeIf { thumbOf === t && !it.isRecycled && thumbAt.width() > 0 && t.web === shownWeb }
+        val l = stage.left + stage.translationX
+        val top = stage.top + stage.translationY
+        behindPaint.shader = null
+        behindPaint.color = Retro.BG
+        c.drawRect(l, top, l + stage.width, top + stage.height, behindPaint)
+        val kept = b ?: t?.thumb?.takeIf { !it.isRecycled }
+        if (b != null) {
+            getLocationInWindow(behindAt)
+            behindDst.set(thumbAt)
+            behindDst.offset(-behindAt[0].toFloat(), -behindAt[1].toFloat())
+            c.drawBitmap(b, null, behindDst, behindPaint)
+        } else if (kept != null) {
+            // A picture from before (a tab come to from the tabs): from the top of the page's place, its width across.
+            behindDst.set(l, top, l + stage.width, top + stage.width * kept.height / kept.width.toFloat())
+            c.drawBitmap(kept, null, behindDst, behindPaint)
+        } else {
+            val tone = t?.let { if (it.tint != 0) it.tint else 0 } ?: 0
+            if (tone != 0) {
+                behindPaint.color = Retro.withAlpha(tone, 0.55f)
+                c.drawRect(l, top, l + stage.width, top + stage.height * 0.6f, behindPaint)
+            }
+        }
+    }
+
+    private var liveNode: android.graphics.RenderNode? = null
+    private var liveAt = -1L
+
+    /**
+     * The page itself, live, as it shows (the stage alone, where it sits on the screen): what the tabs page's moving card
+     * draws. Recorded once a frame; null when the page isn't what's shown.
+     */
+    fun livePicture(): android.graphics.RenderNode? {
+        if (!pictureBehind() || stage.width == 0 || width == 0) return null
+        val n = liveNode ?: android.graphics.RenderNode("live-page").also { liveNode = it }
+        val now = android.view.animation.AnimationUtils.currentAnimationTimeMillis()
+        if (now != liveAt || !n.hasDisplayList()) {
+            liveAt = now
+            n.setPosition(0, 0, width, height)
+            val c = n.beginRecording()
+            c.translate(stage.left + stage.translationX, stage.top + stage.translationY)
+            stage.draw(c)
+            n.endRecording()
+        }
+        return n
+    }
+
     // ---- Tabs ----
 
     /** Shows [t]: its page (made the first time), or the new tab page. */
@@ -1067,6 +1141,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                     val kept = bmp.copy(Bitmap.Config.RGB_565, false) ?: bmp
                     if (kept !== bmp) bmp.recycle()
                     t.thumb = kept
+                    thumbAt.set(src); thumbOf = t
                     Shots.keep(context, t, kept)
                 }
                 done()

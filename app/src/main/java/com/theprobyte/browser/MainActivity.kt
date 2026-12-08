@@ -96,6 +96,8 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
 
     /** While the sharp picture is being recorded: sheets and menus open on it are left out, and drawn over the frost. */
     private var recording = false
+    /** True while the sharp picture the frost is made from is being recorded (what's drawn now goes behind the glass). */
+    protected val sharpRecording: Boolean get() = recording
 
     private fun overlay(v: View) = v is Sheet || v is MenuPop
 

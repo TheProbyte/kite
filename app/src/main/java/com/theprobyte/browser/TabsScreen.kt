@@ -87,13 +87,14 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private var inGroup: Group? = null
     private var outerScroll = 0f
 
-    /** The tab you're on, as its card: the page itself, live, from the browser's sharp picture (while it's frosted). */
+    /** The tab you're on, as its card: the page itself, live, drawn by the card alone (the frost behind is its picture). */
     private val liveNode: (Tab) -> android.graphics.RenderNode? = { t ->
-        if (browser.liveFor(t)) browser.sharpPicture()?.also { browser.pageRect(CardArt.Live.page) } else null
+        if (browser.liveFor(t)) browser.livePicture()?.also { browser.pageRect(CardArt.Live.page) } else null
     }
 
     init {
         CardArt.Live.node = liveNode
+        browser.underTabs = true
         // Nothing of its own behind it: until it has come in, the page under it shows through.
         background = null
         addView(behind, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -415,7 +416,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     // Taken away before its shrinking finished (the stack's safety removal): the dock is the browser's again.
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        if (CardArt.Live.node === liveNode) CardArt.Live.node = { null }
+        if (CardArt.Live.node === liveNode) { CardArt.Live.node = { null }; browser.underTabs = false; browser.invalidate() }
         if (browser.handed && host.top() === browser) browser.handed = false
     }
 
