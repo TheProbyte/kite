@@ -578,12 +578,15 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val at = items.indexOf(Tabs.now).let { if (it >= 0) it else items.size - 1 }
         ride.set(items, at.coerceAtLeast(0), first)
         val n = mine.size
-        title.text = if (privateSide) (if (n == 1) "1 private tab" else "$n private tabs") else if (n == 1) "1 tab" else "$n tabs"
-        sub.text = when {
+        val said = if (privateSide) (if (n == 1) "1 private tab" else "$n private tabs") else if (n == 1) "1 tab" else "$n tabs"
+        val under = when {
             privateSide -> "Gone, and their sites forgotten, once you close them"
             old.isNotEmpty() -> "${old.size} from last week folded away"
             else -> ""
         }
+        // A count changing (a tab closed, say) changes in place, dipping out and back, rather than popping.
+        if (first || title.text.isEmpty()) { title.text = said; sub.text = under }
+        else if (title.text.toString() != said || sub.text.toString() != under) Motion.retell(listOf(title, sub)) { title.text = said; sub.text = under }
         // A group whose tabs have all gone closes.
         if (inGroup?.let { g -> items.none { it?.group === g } } == true) {
             inGroup = null; grid.grouped = true; grid.onTitle = null; grid.titleTone = 0
@@ -603,8 +606,16 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         address.set(Tabs.now)
         val priv = Tabs.all.count { it.isPrivate }
         val pub = Tabs.all.count { !it.isPrivate }
-        val key = "$priv $pub $privateSide"
-        if (key == sidesFor) return
+        val key = "${priv == 0} $privateSide"
+        if (key == sidesFor) {
+            // Only the counts changed: said in place on the same pills.
+            val row = ((sides.getChildAt(0) as? android.view.ViewGroup)?.getChildAt(0) as? android.view.ViewGroup) ?: return
+            val words = arrayOf("Tabs $pub", "Private $priv")
+            for (k in 0 until minOf(2, row.childCount)) (row.getChildAt(k) as? TextView)?.let { tv ->
+                if (tv.text.toString() != words[k]) Motion.retell(listOf(tv)) { tv.text = words[k] }
+            }
+            return
+        }
         sidesFor = key
         sides.removeAllViews()
         sides.visibility = if (priv == 0 && !privateSide) View.GONE else View.VISIBLE
@@ -637,15 +648,21 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val items = ride.items
         val t = items.getOrNull(i)
         val tabsShown = items.count { it != null }
+        val a: String
+        val b: String
         when {
-            items.isEmpty() -> { name.text = if (privateSide) "No private tabs" else "No tabs"; where.text = "+ makes one" }
-            t == null -> { name.text = "Last week's tabs"; where.text = "${ride.pileCount} untouched for a week · tap to tidy" }
+            items.isEmpty() -> { a = if (privateSide) "No private tabs" else "No tabs"; b = "+ makes one" }
+            t == null -> { a = "Last week's tabs"; b = "${ride.pileCount} untouched for a week · tap to tidy" }
             else -> {
-                name.text = t.name
+                a = t.name
                 val pos = items.subList(0, i + 1).count { it != null }
-                where.text = (t.group?.let { it.title() + " · " } ?: "") + (if (t.blank) "" else Address.site(Address.host(t.url)) + " · ") + "$pos of $tabsShown"
+                b = (t.group?.let { it.title() + " · " } ?: "") + (if (t.blank) "" else Address.site(Address.host(t.url)) + " · ") + "$pos of $tabsShown"
             }
         }
+        if (name.text.toString() == a && where.text.toString() == b) return
+        // The middle card's name changes in place as another comes to the middle: a quick dip, never a pop.
+        if (name.text.isEmpty()) { name.text = a; where.text = b }
+        else Motion.retell(listOf(name, where)) { name.text = a; where.text = b }
     }
 
     /** The grid's cards: inside a group its tabs; otherwise every tab, a group's as one card (its first tab stands for it). */
