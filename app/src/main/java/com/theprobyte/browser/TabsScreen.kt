@@ -468,6 +468,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
      * dock where the card carried it, in one frame (a live card simply goes; a picture fades into the page).
      */
     private fun landed(done: () -> Unit) {
+        if (buzzLanding) { buzzLanding = false; Buzz.buzz(browser, Buzz.Kind.TICK) }
         zoomAt(1f)
         behind.alpha = 0f
         browser.lift(0f)
@@ -487,6 +488,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
     /** How fast the card was moving when it was let go (into its page), so the growing carries on from the finger. */
     private var openSpeed = 0f
+    /** Pulled into its page: felt once, as it lands. */
+    private var buzzLanding = false
     /** Pulling the middle card down: the tab that was on before, for if it's let go back. */
     private var pullWas: Tab? = null
     private var pullRun: Motion.Runner? = null
@@ -505,7 +508,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     private fun pullEnd(go: Boolean, speed: Float) {
         val t = morph.tab ?: return
         if (go) {
-            Buzz.buzz(this, Buzz.Kind.TICK)
+            // Felt as the page lands, not as the finger lets go.
+            buzzLanding = true
             opening = t
             openSpeed = speed
             host.pop()

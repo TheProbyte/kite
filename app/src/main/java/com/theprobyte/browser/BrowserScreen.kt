@@ -538,7 +538,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             endedEarly = null
             main.removeCallbacks(meltLater)
             dockRun?.cancel()
-            Buzz.buzz(this@BrowserScreen, Buzz.Kind.SOFT)
             // The picture of the page is taken first (a frame or so), then the tabs page goes on top.
             thumbNow {
                 val s = TabsScreen(host, this@BrowserScreen)
@@ -579,8 +578,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             catching = false
             removeCallbacks(chase)
             if (land) {
-                Buzz.buzz(this@BrowserScreen, Buzz.Kind.TICK)
-                s.settle(1f, speed)
+                // Felt once, as the tabs page lands all the way in (never as the swipe starts or is let go).
+                s.settle(1f, speed) { Buzz.buzz(this@BrowserScreen, Buzz.Kind.TICK) }
             } else {
                 // Back down: the tabs page shrinks back into the dock at the finger's speed and is gone.
                 s.leaveSpeed = speed
