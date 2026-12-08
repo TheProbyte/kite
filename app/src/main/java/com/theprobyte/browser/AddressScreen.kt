@@ -23,6 +23,19 @@ class AddressScreen(host: MainActivity, private val browser: BrowserScreen, star
     private val list = Ui.vbox(context)
     private val field = Ui.input(context, "Search or type an address")
     private var asked = 0
+    // Above init: init already fills the list (the page you're on), and what's declared below it isn't made yet.
+    // What fill keeps between keystrokes, so rows stay where they are as you type and only what changed moves.
+    private var pageLabel: View? = null
+    private var pageCard: View? = null
+    private val latelyLabel by lazy { Ui.label(context, "Lately") }
+    private var group: LinearLayout? = null
+    private val rowsBy = HashMap<String, View>()
+    private var shownKeys = emptyList<String>()
+    private var goGroup: LinearLayout? = null
+    private val goTitle by lazy { Ui.text(context, "", 16f) }
+    private val goSub by lazy { Ui.text(context, "", 13f, Fonts.body, Retro.DIM) }
+    private val goGlyph by lazy { GlyphView(context, Glyphs.G.SEARCH, Retro.MUSTARD) }
+    private var goQ = ""
 
     override val way: Way get() = Way.RISE
 
@@ -88,18 +101,6 @@ class AddressScreen(host: MainActivity, private val browser: BrowserScreen, star
         Store.suggest(context, q) { hits -> if (n == asked) fill(q, favs, hits.filter { h -> favs.none { it.url == h.url } }.take(5), false) }
     }
 
-    // What fill keeps between keystrokes, so rows stay where they are as you type and only what changed moves.
-    private var pageLabel: View? = null
-    private var pageCard: View? = null
-    private val latelyLabel by lazy { Ui.label(context, "Lately") }
-    private var group: LinearLayout? = null
-    private val rowsBy = HashMap<String, View>()
-    private var shownKeys = emptyList<String>()
-    private var goGroup: LinearLayout? = null
-    private val goTitle by lazy { Ui.text(context, "", 16f) }
-    private val goSub by lazy { Ui.text(context, "", 13f, Fonts.body, Retro.DIM) }
-    private val goGlyph by lazy { GlyphView(context, Glyphs.G.SEARCH, Retro.MUSTARD) }
-    private var goQ = ""
 
     /** The page you're on, made once (and before the screen rises, so it's there as it comes up). */
     private fun pageCard(now: Tab): View = pageCard ?: Ui.vbox(context).also { card ->
