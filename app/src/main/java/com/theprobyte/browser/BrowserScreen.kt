@@ -88,7 +88,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     // The dock melting into the line while you read (above init: show() moves it).
     private var dockShown = true
     private var dockRun: Motion.Runner? = null
-    private val dockSpring = Motion.follow(0f)
+    private val dockSpring = Motion.land(0f)
     /** 0: the dock up; 1: melted into the line. */
     private var meltK = 0f
     private var scrolled = 0
@@ -1061,11 +1061,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         sayTab()
     }
     override fun painted(t: Tab) {
+        if (t === Tabs.now) pullDone()
         // Its picture goes once the page has drawn (a page going back down to where it was read, once it's there).
         if (cover.tab === t && !t.resume) cover.fade()
     }
 
     override fun finished(t: Tab) {
+        if (t === Tabs.now) pullDone()
         if (cover.tab === t) cover.fade()
         tidy(t)
         // Back after a restart: down to where it was read to, once.
@@ -1512,6 +1514,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** The finger [px] past the top of the page: the dot comes down with it, slower the further it goes. */
     private fun pulling(px: Float) {
         pullRun?.cancel()
+        // Caught again mid-spin or mid-leave: it starts afresh under the finger, never left turned part way.
+        spinning = false
+        pullDot.rotation = 0f
         val shown = pullLine * (1f - 1f / (1f + px / pullLine / 1.6f)) * 1.6f
         val k = shown / pullLine
         if (k >= 1f && pullDot.k < 1f) Buzz.buzz(this, Buzz.Kind.TICK)
@@ -1520,17 +1525,59 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         pullDot.translationY = top - 56 * d + shown + 12 * d
     }
 
+    /** The reload's dot turning while the page comes back; it leaves once the page has drawn ([pullDone]). */
+    private var spinning = false
+    private val spinClock = Motion.Clock()
+    private val spin = object : Runnable {
+        override fun run() {
+            if (!spinning) { spinClock.rest(); return }
+            pullDot.rotation = (pullDot.rotation + 300f * spinClock.dt()) % 360f
+            pullDot.postOnAnimation(this)
+        }
+    }
+    private val pullGiveUp = Runnable { pullDone() }
+
     private fun letGo(px: Float, w: WebView) {
         val go = pullDot.k >= 1f && px > 0f
-        if (go) { Buzz.buzz(this, Buzz.Kind.CONFIRM); w.reload() }
+        pullRun?.cancel()
         val from = pullDot.translationY
+        if (go) {
+            Buzz.buzz(this, Buzz.Kind.CONFIRM)
+            w.reload()
+            // It settles where it was let go (a little lower than it rests) and turns until the page is back.
+            val rest = top - 56 * d + pullLine * 0.8f + 12 * d
+            val s = Motion.land(0f)
+            s.to(1f)
+            pullRun = Motion.run(pullDot, s, { v -> pullDot.translationY = from + (rest - from) * v; pullDot.alpha = 1f })
+            spinning = true
+            spinClock.rest()
+            pullDot.postOnAnimation(spin)
+            removeCallbacks(pullGiveUp)
+            postDelayed(pullGiveUp, 10_000L)
+            return
+        }
+        leaveDot(from, 0.8f)
+    }
+
+    /** The page reloaded by a pull has drawn: its dot leaves. */
+    private fun pullDone() {
+        removeCallbacks(pullGiveUp)
+        if (!spinning) return
+        spinning = false
+        pullRun?.cancel()
+        leaveDot(pullDot.translationY, 1f)
+    }
+
+    private fun leaveDot(from: Float, a: Float) {
         val to = top - 56 * d
-        val s = Motion.follow(0f)
+        val turned = pullDot.rotation
+        val s = Motion.leave(0f)
         s.to(1f)
         pullRun = Motion.run(pullDot, s, { v ->
             pullDot.translationY = from + (to - from) * v
-            pullDot.alpha = (1f - v).coerceIn(0f, 1f) * (if (go) 1f else 0.8f)
-            if (go) pullDot.rotation = 360f * v
+            pullDot.alpha = (1f - v).coerceIn(0f, 1f) * a
+            // It finishes its turn as it goes, rather than stopping where it was.
+            if (turned != 0f) pullDot.rotation = turned + (360f - turned) * v
         }) { pullDot.k = 0f; pullDot.rotation = 0f; pullDot.alpha = 0f }
     }
 
