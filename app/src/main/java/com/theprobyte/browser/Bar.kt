@@ -126,35 +126,46 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     private var downY = 0f
     private var sliding = false
     private var held = false
+    private var vt: android.view.VelocityTracker? = null
     private val hold = Runnable { held = true; Buzz.buzz(this, Buzz.Kind.LONG); Press.up(this, downX, downY, false); onHold() }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; sliding = false; held = false
-                back.snap(0f); slide = 0f
+                // Caught while easing back: the words stay where they are and the finger carries on from there.
+                val was = back.value
+                back.snap(0f); slide = was
+                vt?.recycle(); vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
                 Press.down(this, e.x, e.y, 0.97f)
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> {
                 if (held) return true
+                vt?.addMovement(e)
                 val dx = e.x - downX
                 if (!sliding && abs(dx) > slop && abs(dx) > abs(e.y - downY)) {
                     sliding = true
+                    // Measured from here on, so the words don't jump by the slop as the slide is taken.
+                    downX = e.x - slide
                     // Sideways is for tabs; down is left to the dock (a flick down melts it).
                     parent?.requestDisallowInterceptTouchEvent(true)
                     removeCallbacks(hold)
                     Press.up(this, e.x, e.y, false)
                 }
-                if (sliding) { slide = dx; invalidate() }
+                if (sliding) { slide = e.x - downX; invalidate() }
                 else if (abs(e.y - downY) > slop) removeCallbacks(hold)
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(hold)
-                if (held) return true
+                if (held) { if (slide != 0f) { back.snap(slide); slide = 0f; back.to(0f); go() }; return true }
                 if (sliding) {
                     val dx = e.x - downX
-                    if (abs(dx) > 56 * d) {
+                    vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
+                    val vx = vt?.xVelocity ?: 0f
+                    vt?.recycle(); vt = null
+                    // Far enough, or flicked that way (as the line takes it).
+                    if (abs(dx) > 56 * d || (abs(vx) > 900 * d && abs(dx) > 16 * d && (vx < 0) == (dx < 0))) {
                         onSwipe(if (dx < 0) 1 else -1)
                         // The new tab's words come in from the side the finger went to.
                         back.snap(-dx.coerceIn(-width * 0.4f, width * 0.4f) * 0.8f)
@@ -164,6 +175,9 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
                     go()
                     return true
                 }
+                vt?.recycle(); vt = null
+                // A tap while the words were still easing back: they carry on easing.
+                if (slide != 0f) { back.snap(slide); slide = 0f; back.to(0f); go() }
                 Press.up(this, e.x, e.y, true)
                 Buzz.buzz(this, Buzz.Kind.TICK)
                 if (endButton && e.x > width - 52 * d) onReload() else onOpen()
@@ -171,6 +185,7 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(hold)
                 Press.up(this, e.x, e.y, false)
+                vt?.recycle(); vt = null
                 if (sliding) { back.snap(slide); slide = 0f; back.to(0f); go() }
             }
         }
