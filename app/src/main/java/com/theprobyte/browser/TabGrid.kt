@@ -637,6 +637,8 @@ class TabGrid(ctx: Context) : View(ctx) {
                     if (abs(dy) > slop && abs(dy) > abs(dx)) { mode = 1; lastY = e.y }
                     else if (abs(dx) > slop && abs(dx) > abs(dy) * 1.2f && downOn >= 0 && items[downOn] != null && swipeTab == null) {
                         mode = 2; swipeTab = items[downOn]; swipe.snap(0f)
+                        // Measured from here, so the card doesn't jump by the slop as the swipe is taken.
+                        x0 = e.x
                     }
                 }
                 if (mode == 1) {
@@ -647,7 +649,7 @@ class TabGrid(ctx: Context) : View(ctx) {
                     scroll += if (out) step * 0.4f else step
                     invalidate()
                 } else if (mode == 2) {
-                    swipe.snap(dx)
+                    swipe.snap(e.x - x0)
                     invalidate()
                 }
             }

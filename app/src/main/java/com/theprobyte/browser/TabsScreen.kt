@@ -1466,20 +1466,21 @@ class TabRide(ctx: Context) : View(ctx) {
                 val dx = e.x - downX
                 val dy = e.y - downY
                 if (mode == 0) {
-                    if (abs(dx) > slop && abs(dx) > abs(dy)) mode = 1
-                    else if (dy < -slop && abs(dy) > abs(dx) && onMiddle(downX, downY) && items.getOrNull(center) != null) mode = 2
+                    // Measured from where the slide is taken, so nothing jumps by the slop as it starts.
+                    if (abs(dx) > slop && abs(dx) > abs(dy)) { mode = 1; downX = e.x }
+                    else if (dy < -slop && abs(dy) > abs(dx) && onMiddle(downX, downY) && items.getOrNull(center) != null) { mode = 2; downY = e.y }
                     else if (dy > slop && abs(dy) > abs(dx) && onMiddle(downX, downY) && items.getOrNull(center) != null) mode = 3
                     else if (dy > slop) { parent?.requestDisallowInterceptTouchEvent(false); return false }
                 }
                 if (mode == 1) {
-                    val v = startPos - dx / step
+                    val v = startPos - (e.x - downX) / step
                     // Past the ends it gives like rubber.
                     val lo = 0f; val hi = (items.size - 1).toFloat()
                     val held = when { v < lo -> lo - (lo - v) * 0.35f; v > hi -> hi + (v - hi) * 0.35f; else -> v }
                     pos.snap(held)
                     invalidate()
                 } else if (mode == 2) {
-                    lift.snap(min(0f, dy))
+                    lift.snap(min(0f, e.y - downY))
                     invalidate()
                 } else if (mode == 3) {
                     // Down, the card grows toward its page under the finger (the tabs page draws it from here).
@@ -1674,6 +1675,10 @@ class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) 
     private var dragging = false
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private val stamp: TextView
+    private var vt: android.view.VelocityTracker? = null
+    /** Where the card is across (-1 off to the left, 1 to the right, as parts of its width), on the house springs. */
+    private val across = Motion.settle(0f)
+    private var acrossRun: Motion.Runner? = null
 
     init {
         val box = Ui.vbox(ctx)
@@ -1699,44 +1704,73 @@ class TidyCard(ctx: Context, private val t: Tab, private val onFlung: (Boolean) 
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) { downX = e.x; dragging = false }
-        if (e.actionMasked == MotionEvent.ACTION_MOVE && abs(e.x - downX) > slop) { dragging = true; parent?.requestDisallowInterceptTouchEvent(true) }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            downX = e.x; dragging = false
+            vt?.recycle(); vt = android.view.VelocityTracker.obtain()
+        }
+        vt?.addMovement(e)
+        if (e.actionMasked == MotionEvent.ACTION_MOVE && !dragging && abs(e.x - downX) > slop) {
+            dragging = true
+            parent?.requestDisallowInterceptTouchEvent(true)
+            // From here on, and from wherever it was (caught easing back), so it never jumps.
+            acrossRun?.cancel(); acrossRun = null
+            downX = e.x - translationX
+        }
         return dragging
+    }
+
+    /** The card [x] (pixels) across: turning as it goes, Keep or Close stamped plainer the further it is. */
+    private fun at(x: Float) {
+        translationX = x
+        rotation = x / width * 10f
+        val k = (abs(x) / (width * 0.35f)).coerceIn(0f, 1f)
+        if (x != 0f) {
+            stamp.text = if (x > 0) "Keep" else "Close"
+            stamp.setTextColor(if (x > 0) Retro.TEAL else Retro.BRICK)
+        }
+        stamp.alpha = k
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        vt?.addMovement(e)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; return true }
-            MotionEvent.ACTION_MOVE -> {
-                val dx = e.x - downX
-                translationX = dx
-                rotation = dx / width * 10f
-                val k = (abs(dx) / (width * 0.35f)).coerceIn(0f, 1f)
-                stamp.text = if (dx > 0) "Keep" else "Close"
-                stamp.setTextColor(if (dx > 0) Retro.TEAL else Retro.BRICK)
-                stamp.alpha = k
-            }
+            MotionEvent.ACTION_DOWN -> { downX = e.x - translationX; acrossRun?.cancel(); acrossRun = null; return true }
+            MotionEvent.ACTION_MOVE -> at(e.x - downX)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                vt?.computeCurrentVelocity(1000)
+                val vx = vt?.xVelocity ?: 0f
+                vt?.recycle(); vt = null
+                dragging = false
                 val dx = translationX
-                if (e.actionMasked == MotionEvent.ACTION_UP && abs(dx) > width * 0.3f) {
-                    flyOut(if (dx > 0) 1 else -1) { onFlung(dx > 0) }
-                } else {
-                    animate().translationX(0f).rotation(0f).setStartDelay(0).setDuration(200).start()
-                    stamp.animate().alpha(0f).setStartDelay(0).setDuration(150).start()
-                }
+                // Far enough, or flicked that way.
+                val go = e.actionMasked == MotionEvent.ACTION_UP && (abs(dx) > width * 0.3f || (abs(vx) > 900 * d && abs(dx) > 24 * d && (vx > 0) == (dx > 0)))
+                if (go) flyOut(if (dx > 0) 1 else -1, vx) { onFlung(dx > 0) }
+                else spring(0f, vx) {}
             }
         }
         return true
     }
 
-    /** Off to the right (kept) or left (closed), then [after]. */
-    fun flyOut(dir: Int, after: () -> Unit) {
+    /** Across to [to] (pixels) from where it is, at [speed] (pixels a second), then [after]. */
+    private fun spring(to: Float, speed: Float, leave: Boolean = false, after: () -> Unit) {
+        acrossRun?.cancel()
+        val from = translationX
+        val far = to - from
+        val s = if (leave) Motion.leave(0f) else Motion.settle(0f)
+        s.snap(0f, if (abs(far) > 1f) (speed / far).coerceIn(-12f, 12f) else 0f)
+        s.to(1f)
+        acrossRun = Motion.run(this, s, { k ->
+            at(from + far * k)
+            if (leave) alpha = (1f - k).coerceIn(0f, 1f)
+        }) { acrossRun = null; after() }
+    }
+
+    /** Off to the right (kept) or left (closed), at [speed] if flicked, then [after]. */
+    fun flyOut(dir: Int, speed: Float = 0f, after: () -> Unit) {
         stamp.text = if (dir > 0) "Keep" else "Close"
         stamp.setTextColor(if (dir > 0) Retro.TEAL else Retro.BRICK)
-        stamp.alpha = 1f
-        animate().translationX(dir * width * 1.3f).rotation(dir * 14f).alpha(0f).setStartDelay(0).setDuration(240)
-            .withEndAction(after).start()
+        spring(dir * width * 1.3f, abs(speed) * dir, leave = true, after = after)
     }
 }
 

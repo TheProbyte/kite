@@ -592,7 +592,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                         // Let go, the words ease back to the middle (the next tab's name, when it went).
                         val from = if (go) -dx.coerceIn(-width * 0.3f, width * 0.3f) * 0.8f else dx
                         if (go) step(if (dx < 0) 1 else -1)
-                        slideBack(from)
+                        // The words carry on at the finger's speed, the way it went.
+                        slideBack(from, vx)
                         return true
                     }
                 }
@@ -600,12 +601,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             return false
         }
 
-        private val slideSpring = Motion.follow(0f)
+        private val slideSpring = Motion.land(0f)
         private var slideRun: Motion.Runner? = null
 
-        private fun slideBack(from: Float) {
+        private fun slideBack(from: Float, speed: Float = 0f) {
             slideRun?.cancel()
-            slideSpring.snap(from)
+            slideSpring.snap(from, speed.coerceIn(-4000 * d, 4000 * d))
             slideSpring.to(0f)
             line.slide = from
             slideRun = Motion.run(line, slideSpring, { v -> line.slide = v }) { line.slide = 0f }
