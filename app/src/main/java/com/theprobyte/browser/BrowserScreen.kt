@@ -1550,7 +1550,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 if (!t.isPrivate && WebApps.can(context)) rows.add(MenuPop.Row("Add to home screen", Glyphs.G.GRID) {
                     if (!WebApps.add(context, t)) host.note("Your home screen can't take it")
                 })
-                rows.add(MenuPop.Row(if (t.keepRunning) "Let it rest when away" else "Keep running when away", Glyphs.G.CLOCK) {
+                rows.add(MenuPop.Row(if (t.keepRunning) "Let it rest" else "Keep it running", Glyphs.G.CLOCK) {
                     val on = !t.keepRunning
                     KeepRunning.set(t, on, shownWeb)
                     if (on) {
