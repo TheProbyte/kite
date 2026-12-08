@@ -27,7 +27,21 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
     private val list = Ui.vbox(context)
     private val search = Ui.input(context, if (kind == Kind.HISTORY) "Search history" else "Search favorites")
     private var asked = 0
-    private val listener = { if (kind == Kind.FAVORITES) build() }
+    private val listener = { if (kind == Kind.FAVORITES) { if (quiet) quiet = false else build() } }
+    /** A favorite just taken out here: its row already went, so the list isn't built again for it. */
+    private var quiet = false
+
+    /** Older history still to be shown (newest first), added above as you scroll up to it. */
+    private var rest: List<Item> = emptyList()
+    /** The oldest day shown, and its group, so older rows of that day join it. */
+    private var topDay: LocalDate? = null
+    private var topGroup: LinearLayout? = null
+    private val rows = HashMap<Item, View>()
+    private val again = Runnable { build() }
+    private var moreAsked = false
+    private val nearTop = android.view.ViewTreeObserver.OnScrollChangedListener {
+        if (!moreAsked && rest.isNotEmpty() && page.scroll.scrollY < height * 1.5f) { moreAsked = true; post { moreAsked = false; more() } }
+    }
 
     init {
         val head = Ui.vbox(context)
@@ -61,10 +75,23 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) = build()
+            // Read again once typing pauses a moment, not for every letter.
+            override fun afterTextChanged(s: Editable?) { removeCallbacks(again); postDelayed(again, 140L) }
         })
         Store.listen(listener)
         build(animate = true)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // Older history is added above as you scroll up toward it, never all at once.
+        page.scroll.viewTreeObserver.addOnScrollChangedListener(nearTop)
+    }
+
+
+    override fun onDetachedFromWindow() {
+        page.scroll.viewTreeObserver.removeOnScrollChangedListener(nearTop)
+        super.onDetachedFromWindow()
     }
 
     override fun onLeaving() { Store.unlisten(listener); browser.onTop() }
@@ -85,13 +112,16 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
             show(all.filter { q.isEmpty() || Words.fold(it.title + " " + it.url).contains(w) }.map { Item(it.url, it.title, it.icon, it.added) }, q, animate)
             return
         }
-        Store.history(context, q, 400) { visits -> if (n == asked) show(visits.map { Item(it.url, Address.name(it.title, it.url), null, it.at, it) }, q, animate) }
+        Store.history(context, q, 1000) { visits -> if (n == asked) show(visits.map { Item(it.url, Address.name(it.title, it.url), null, it.at, it) }, q, animate) }
     }
 
     private class Item(val url: String, val title: String, val icon: android.graphics.Bitmap?, val at: Long, val visit: Visit? = null)
 
+
     private fun show(items: List<Item>, q: String, animate: Boolean) {
         list.removeAllViews()
+        rows.clear()
+        topDay = null; topGroup = null; rest = emptyList()
         if (items.isEmpty()) {
             val mark = EmptyMark(context)
             list.addView(mark, Ui.lp(h = (150 * d).toInt()))
@@ -100,6 +130,7 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
                 kind == Kind.HISTORY -> "Pages you open show here"
                 else -> "Add a page from the menu's star and it waits here"
             }, 15f, Fonts.body, Retro.DIM).apply { gravity = Gravity.CENTER }, Ui.lp(bottom = (20 * d).toInt()))
+            if (animate) Motion.enter(listOf(mark))
             return
         }
         val parts = ArrayList<View>()
@@ -108,25 +139,63 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
             list.addView(g, Ui.lp())
             parts.add(g)
         } else {
-            val zone = ZoneId.systemDefault()
-            val today = LocalDate.now(zone)
-            // Oldest day first, so today sits lowest, nearest the thumb.
-            for ((day, group) in items.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }.toList().reversed()) {
-                val label = when (day) {
-                    today -> "Today"
-                    today.minusDays(1) -> "Yesterday"
-                    else -> day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()) + " " + day.dayOfMonth + " " +
-                        day.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-                }
-                list.addView(Ui.label(context, label), Ui.lp(top = (10 * d).toInt(), bottom = (8 * d).toInt()))
-                val g = SettingsUi.group(context, group.reversed().map { row(it) })
-                list.addView(g, Ui.lp())
-                parts.add(g)
-            }
+            // The newest first, nearest the thumb; the rest wait until scrolled up to.
+            parts.addAll(addDays(items.take(CHUNK)))
+            rest = items.drop(CHUNK)
         }
-        if (animate) Motion.enter(parts, step = 30L)
+        if (animate) Motion.enter(parts.takeLast(4), step = 30L)
         page.scroll.post { page.scroll.fullScroll(View.FOCUS_DOWN) }
     }
+
+    /** The next older history above what's shown, the page staying where it is under the finger. */
+    private fun more() {
+        if (rest.isEmpty()) return
+        val chunk = rest.take(CHUNK)
+        rest = rest.drop(CHUNK)
+        val inner = page.scroll.getChildAt(0) ?: return
+        val fromFoot = inner.height - page.scroll.scrollY
+        addDays(chunk)
+        page.scroll.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                page.scroll.viewTreeObserver.removeOnPreDrawListener(this)
+                page.scroll.scrollTo(0, inner.height - fromFoot)
+                return true
+            }
+        })
+    }
+
+    /** History rows (newest first) added above what's there, by day (oldest day on top, today lowest); the new groups. */
+    private fun addDays(items: List<Item>): List<View> {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val made = ArrayList<View>()
+        for ((day, group) in items.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }) {
+            val g = topGroup
+            if (day == topDay && g != null) {
+                // Older pages of the day at the top: they join its group, above what's there.
+                for (it in group) {
+                    g.addView(divider(), 0, Ui.lp(h = d.toInt().coerceAtLeast(1)))
+                    g.addView(row(it).apply { minimumHeight = (58 * d).toInt() }, 0, Ui.lp())
+                }
+                continue
+            }
+            val label = when (day) {
+                today -> "Today"
+                today.minusDays(1) -> "Yesterday"
+                else -> day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()) + " " + day.dayOfMonth + " " +
+                    day.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+            }
+            val ng = SettingsUi.group(context, group.reversed().map { row(it) })
+            list.addView(ng, 0, Ui.lp())
+            list.addView(Ui.label(context, label), 0, Ui.lp(top = (10 * d).toInt(), bottom = (8 * d).toInt()))
+            topDay = day
+            topGroup = ng
+            made.add(0, ng)
+        }
+        return made
+    }
+
+    private fun divider() = View(context).apply { setBackgroundColor(Retro.withAlpha(Retro.INK, 0.08f)) }
 
     private fun row(it: Item): View {
         val r = Ui.hbox(context)
@@ -151,18 +220,48 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
             ), { s -> host.note(s) }).also { m -> m.open(this) }
         }
         r.contentDescription = it.title
+        rows[it] = r
         return r
+    }
+
+    /**
+     * [it]'s row fades where it was and what's around it glides into its place; the last row of a day takes its
+     * day's name with it.
+     */
+    private fun unrow(it: Item) {
+        val r = rows.remove(it) ?: return
+        val g = r.parent as? LinearLayout ?: return
+        val i = g.indexOfChild(r)
+        val near = ArrayList<View>()
+        for (k in 0 until list.childCount) near.add(list.getChildAt(k))
+        for (k in 0 until g.childCount) near.add(g.getChildAt(k))
+        Motion.flip(near) {
+            // Its line goes with it: the one above it, or for the first row the one below.
+            val line = if (i > 0) g.getChildAt(i - 1) else g.getChildAt(i + 1)
+            if (line != null && line !is LinearLayout) g.removeView(line)
+            if (g.childCount == 1) {
+                // The day's last page: the day goes too.
+                val at = list.indexOfChild(g)
+                list.getChildAt(at - 1)?.let { l -> if (kind == Kind.HISTORY) Motion.fadeAway(list, l) }
+                Motion.fadeAway(list, g)
+                if (g === topGroup) { topGroup = null; topDay = null }
+            } else Motion.fadeAway(g, r)
+        }
+        // The last one gone: the empty page says so.
+        if (rows.isEmpty() && rest.isEmpty()) postDelayed({ if (rows.isEmpty()) build(animate = true) }, 260L)
     }
 
     private fun takeOut(it: Item) {
         Buzz.buzz(this, Buzz.Kind.TICK)
         if (kind == Kind.FAVORITES) {
-            val back = Store.removeFavorite(context, it.url) ?: return
+            quiet = true
+            val back = Store.removeFavorite(context, it.url) ?: run { quiet = false; return }
+            unrow(it)
             host.undo.show("Taken out of favorites") { back() }
         } else {
             val v = it.visit ?: return
             Store.forget(context, v)
-            build()
+            unrow(it)
             host.undo.show("Taken out of history") { Store.remember(context, v); build() }
         }
     }
@@ -189,4 +288,9 @@ class ListsScreen(host: MainActivity, private val browser: BrowserScreen, privat
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private companion object {
+        /** History rows built at a time. */
+        const val CHUNK = 50
+    }
 }
