@@ -709,6 +709,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         shownWeb?.let { w -> Tabs.all.firstOrNull { it.web === w && it !== t }?.seenAt = now }
         t.seenAt = now
         val old = shownWeb
+        // A slide still going finishes at once: its leaving page is put away before this one starts.
+        slideEnd?.invoke()
+        // What was showing (a page, or the new tab page), to slide out the way the finger went.
+        val sliding = animate && from != 0 && Motion.on && stage.width > 0
+        val leaving: View? = if (!sliding) null else old ?: newTab.takeIf { it.parent != null && it.visibility == View.VISIBLE }
         val fresh = !t.blank && t.web == null
         if (waiting !== t) waiting = null
         if (fresh && later) waiting = t
@@ -717,7 +722,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val web = if (t.blank || (fresh && later)) null else (t.web ?: makeWeb(t))
         if (old !== web) {
             // Only the page on screen draws ahead of where you are (smoother quick scrolling); the rest keep no extra.
-            old?.let { it.settings.offscreenPreRaster = false; it.onPause(); stage.removeView(it) }
+            old?.let { it.settings.offscreenPreRaster = false; it.onPause(); if (it !== leaving) stage.removeView(it) }
             if (web != null) {
                 web.settings.offscreenPreRaster = true
                 (web.parent as? android.view.ViewGroup)?.removeView(web)
@@ -731,13 +736,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             if (newTab.parent == null) stage.addView(newTab, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
             newTab.visibility = View.VISIBLE
             newTab.refresh()
-        } else if (newTab.parent != null) stage.removeView(newTab)
+        } else if (newTab.parent != null && newTab !== leaving) stage.removeView(newTab)
         fitTop(t.blank)
-        if (animate && from != 0 && Motion.on) {
-            val s = Motion.follow(1f)
-            s.to(0f)
-            Motion.run(stage, s, { k -> stage.translationX = from * 40 * d * k; stage.alpha = 1f - 0.6f * abs(k) })
-        }
+        val coming: View? = if (t.blank) newTab else web
+        if (sliding && coming != null && coming !== leaving) slide(leaving, coming, from)
         topFade.tone = t.tint
         lightBars(t.tint)
         pageColor(t)
@@ -747,6 +749,46 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (dockShown) meltSoon()
         readLine()
         Tabs.save(context)
+    }
+
+    private var slideRun: Motion.Runner? = null
+    /** Puts away what a slide between tabs left (the page that went), at its end or when another starts. */
+    private var slideEnd: (() -> Unit)? = null
+
+    /**
+     * Going to the next tab from the address or the line: the page you were on slides out the way your finger went and
+     * the next comes in behind it, side by side as one strip, both live (never a fade over a page).
+     */
+    private fun slide(leaving: View?, coming: View, from: Int) {
+        val w = stage.width.toFloat()
+        val gap = 12 * d
+        val s = Motion.land(1f)
+        s.to(0f)
+        fun at(k: Float) {
+            coming.translationX = from * (w + gap) * k
+            cover.translationX = coming.translationX
+            leaving?.translationX = -from * (w + gap) * (1f - k)
+        }
+        at(1f)
+        leaving?.bringToFront()
+        coming.bringToFront()
+        cover.bringToFront()
+        if (leaving === newTab) newTab.bringToFront()
+        val end = {
+            slideRun?.cancel(); slideRun = null
+            slideEnd = null
+            coming.translationX = 0f
+            cover.translationX = 0f
+            leaving?.let { v ->
+                v.translationX = 0f
+                // Put away, unless it's the one showing again (a quick slide back).
+                val still = v === shownWeb || (v === newTab && Tabs.now?.blank == true)
+                if (!still) stage.removeView(v)
+            }
+            Unit
+        }
+        slideEnd = end
+        slideRun = Motion.run(stage, s, { k -> at(k) }) { end() }
     }
 
     /** A tab shown as its picture, its page still to be made ([show] with later). */
