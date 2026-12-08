@@ -1111,15 +1111,18 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 c.restore()
             }
             if (!zoom) {
+                // The real dock stays under it for the first stretch, fading as this takes over ([BrowserScreen.HANDOVER]):
+                // caught there and taken back down, it's the dock itself again, never a drawing of it.
+                val over = (kk / BrowserScreen.HANDOVER).coerceIn(0f, 1f)
                 // The dock's own glass, clearing as it becomes the card.
-                val g = if (shrinking) 0f else 1f - step(0.12f, 0.7f, kk)
+                val g = if (shrinking) 0f else (1f - step(0.12f, 0.7f, kk)) * over
                 if (g > 0f) {
                     glass.color = Retro.withAlpha(Retro.SHEET, 0.96f * g)
                     c.drawRoundRect(now, radius, radius, glass)
                 }
                 // And its buttons, carried up in it: shrinking with its width, staying at its foot, fading as they go.
                 val n = dock
-                val b = 1f - step(0f, 0.42f, kk)
+                val b = (1f - step(0f, 0.42f, kk)) * over
                 if (n != null && b > 0f && n.width > 0) {
                     val s = now.width() / n.width
                     clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)

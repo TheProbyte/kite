@@ -46,6 +46,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         private const val SHOW_TABS = 0x4b17e
         /** Notes' extra for words sent as a quote (the rest of the text is the link). */
         private const val QUOTE = "com.theprobyte.notes.extra.QUOTE"
+        /** How far the tabs come in before the dock itself is gone (its drawing, carried up, fades in over it). */
+        const val HANDOVER = 0.12f
+        /** The dock's grip, told apart from its buttons. */
+        private const val GRIP = "grip"
     }
 
     private val d = resources.displayMetrics.density
@@ -342,12 +346,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         dock.scaleX = 1f - 0.45f * k
         dock.scaleY = 1f - 0.55f * k
         dock.translationY = k * 10 * d
-        // Handed to the tabs page, the dock is drawn by it (shrinking into the middle card), so here it's gone at once.
-        val here = if (handed) 0f else (1f - liftK * 4f).coerceIn(0f, 1f)
+        // Handed to the tabs page, the dock is drawn by it (shrinking into the middle card): here it stays for the first
+        // stretch only, fading as the drawing takes over, so a swipe taken back down there finds the dock itself.
+        val here = if (handed) (1f - liftK / HANDOVER).coerceIn(0f, 1f) else (1f - liftK * 4f).coerceIn(0f, 1f)
         dock.alpha = (1f - k * 1.4f).coerceIn(0f, 1f) * here
         // The line comes in from nothing as the dock melts: under a dock that's up, nothing of it is drawn.
         line.lit = k.coerceIn(0f, 1f)
-        line.alpha = here
+        // The line (and its fade) goes as the page shrinks into its card, part of it, never gone at the first touch.
+        line.alpha = (1f - liftK * 1.6f).coerceIn(0f, 1f)
     }
 
     private fun scrolledBy(y: Int, dy: Int) {
