@@ -689,20 +689,32 @@ object Press {
      */
     fun down(v: View, x: Float, y: Float, scale: Float) {
         waiting.remove(v)?.let { v.removeCallbacks(it) }
+        scales[v] = scale
         val r = Runnable { waiting.remove(v); Motion.squeeze(v, scale); light(v, x, y, true) }
         waiting[v] = r
         v.postDelayed(r, WAIT_MS)
     }
 
-    /** The finger up: a tap too quick to have shown the press gets a short one; a swipe ([tapped] false) none. */
+    /** How far each view presses in, so a quick tap can play its release from there. */
+    private val scales = java.util.WeakHashMap<View, Float>()
+
+    /**
+     * The finger up: a tap too quick to have shown the press starts from pressed and lit, so it still squeezes and
+     * glows as it lets go; a swipe ([tapped] false) none.
+     */
     fun up(v: View, x: Float, y: Float, tapped: Boolean) {
         val r = waiting.remove(v)
         if (r != null) {
             v.removeCallbacks(r)
             if (!tapped) return
-            light(v, x, y, true)
-        }
-        Motion.squeeze(v, 1f)
+            Motion.squeeze(v, 1f, from = scales[v] ?: 0.96f)
+            lightOf(v)?.let { l ->
+                l.x = x; l.y = y
+                val s = springs.getOrPut(v) { Motion.follow(l.k) }
+                s.snap(0.8f)
+                l.k = 0.8f
+            }
+        } else Motion.squeeze(v, 1f)
         light(v, x, y, false)
     }
 
