@@ -24,6 +24,12 @@ abstract class Screen(val host: MainActivity) : FrameLayout(host) {
         background = Backdrop()
     }
 
+    /**
+     * On its way out (popped, [isEnabled] off), touches go straight through to the screen it's leaving to, so the
+     * moment it looks gone the one under answers, though its last fade is still settling.
+     */
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean = if (!isEnabled) false else super.dispatchTouchEvent(e)
+
     /** Rounded corners while it's being swiped back, like the system's own back gesture. */
     var corner = 0f
         set(v) {
