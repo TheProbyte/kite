@@ -17,7 +17,8 @@ import kotlin.math.sin
 /**
  * The new tab page's sky, as Chime's alarms room has it: the light of the hour (dawn's rose, a clear day, dusk, stars at
  * night), clouds drifting by day, the sun or a crescent moon in the corner. With Chime on the phone, the weather outside
- * too ([Outside]): grey and heavier clouds, drizzle, rain, a storm's darker rain, snow or fog. It moves only while its screen is on
+ * too ([Outside]): grey and heavier clouds, drizzle, rain, a storm's darker rain, snow or fog. It drifts a few seconds after it shows
+ * ([go], then easing to still and drawing nothing more), only while its screen is on
  * top and the phone allows animation; everything in it is worked out from the time, so nothing is made as it draws.
  * It's drawn once into a node, and that node again small and blurred for the frosted glass over it ([Frost]).
  */
@@ -27,7 +28,6 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
     /** The whole sky, fading in the first time it shows. */
     private val shown = Motion.bloom(0f)
     private val clock = Motion.Clock()
-    private val t0 = SystemClock.uptimeMillis()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -48,7 +48,15 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
         if (!Motion.on || !KiteApp.prefs(ctx).sky) shown.snap(1f) else { shown.snap(0f); shown.to(1f) }
     }
 
-    fun go() { clock.rest(); postInvalidateOnAnimation() }
+    /** Its own time, which runs only while it's lively and slows to a stop with it, so waking never jumps. */
+    private var time = (SystemClock.uptimeMillis() % 100_000L) / 1000f
+    /** How lively it is (1 drifting, 0 still), easing toward [awake]. */
+    private var pace = 1f
+    /** Until when it drifts: a few seconds after it shows, then it eases to still and draws nothing more. */
+    private var awakeUntil = SystemClock.uptimeMillis() + AWAKE_MS
+
+    /** Shown again: it drifts a few seconds, then eases to still. */
+    fun go() { awakeUntil = SystemClock.uptimeMillis() + AWAKE_MS; clock.rest(); postInvalidateOnAnimation() }
 
     private fun look(force: Boolean) {
         val ms = SystemClock.uptimeMillis()
@@ -93,7 +101,11 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
         look(false)
         val dt = clock.dt()
         val b = shown.step(dt, clock.nowMs)
-        val t = (SystemClock.uptimeMillis() - t0) / 1000f
+        val awake = SystemClock.uptimeMillis() < awakeUntil
+        pace += ((if (awake) 1f else 0f) - pace) * (1f - kotlin.math.exp(-1.6f * dt))
+        if (!awake && pace < 0.01f) pace = 0f
+        time += dt * pace
+        val t = time
         val a = if (on) shown.value.coerceIn(0f, 1f) else 0f
         if (c.isHardwareAccelerated) {
             skyNode.setPosition(0, 0, width, height)
@@ -103,7 +115,7 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
             c.drawRenderNode(skyNode)
             frost.update(skyNode)
         } else sky(c, t, a)
-        val alive = on && Motion.on && isShown && screen.host.top() === screen && live()
+        val alive = on && Motion.on && isShown && screen.host.top() === screen && live() && pace > 0f
         if (alive || b) postInvalidateOnAnimation() else clock.rest()
     }
 
@@ -118,10 +130,10 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
             Outside.Kind.DRIZZLE -> 0.3f; else -> 0.12f }
         val many = when (w) { Outside.Kind.CLEAR -> 1; null, Outside.Kind.PARTLY -> 3; Outside.Kind.FOG -> 2
             Outside.Kind.DRIZZLE, Outside.Kind.SNOW -> 4; Outside.Kind.CLOUD, Outside.Kind.RAIN -> 5; Outside.Kind.STORM -> 6 }
-        val night = Color.parseColor("#2A2F6E")
-        val dawn = Color.parseColor("#D9725C")
-        val noon = Color.parseColor("#3C8DB5")
-        val dusk = Color.parseColor("#B4558A")
+        val night = NIGHT
+        val dawn = DAWN
+        val noon = NOON
+        val dusk = DUSK
         val tone = when {
             h < 4.5f -> night
             h < 6.5f -> Retro.blend(night, dawn, (h - 4.5f) / 2f)
@@ -139,7 +151,7 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
             moon(c, a * dark * through, width * 0.82f, height * 0.09f)
         }
         if (dark < 1f) {
-            val warm = Retro.blend(Color.parseColor("#F08A4B"), Color.parseColor("#F6C453"), if (h in 7f..17f) 1f else 0.4f)
+            val warm = Retro.blend(SUNSET, SUN, if (h in 7f..17f) 1f else 0.4f)
             soft(c, width * 0.84f, height * 0.08f, 120 * d, warm, 0.14f * a * (1f - dark) * through)
             dot.color = Retro.withAlpha(Retro.blend(warm, Color.WHITE, 0.3f), 0.8f * a * (1f - dark) * through)
             c.drawCircle(width * 0.84f, height * 0.08f, 18 * d, dot)
@@ -249,9 +261,9 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
 
     private fun moon(c: Canvas, a: Float, x: Float, y: Float) {
         val r = 17 * d
-        soft(c, x, y, 90 * d, Color.parseColor("#9FB4E8"), 0.1f * a)
+        soft(c, x, y, 90 * d, MOONGLOW, 0.1f * a)
         // The dark side only just there (as earthshine), so the sky shows through it: never a hole.
-        dot.color = Retro.withAlpha(Color.parseColor("#F4EBD8"), 0.06f * a)
+        dot.color = Retro.withAlpha(MOONLIGHT, 0.06f * a)
         c.drawCircle(x, y, r, dot)
         val at = x * 31f + y * 7f + r
         if (at != moonAt) {
@@ -261,7 +273,7 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
             moonBite.addCircle(x + r * 0.47f, y - r * 0.3f, r * 0.86f, Path.Direction.CW)
             moonLit.op(moonBite, Path.Op.DIFFERENCE)
         }
-        dot.color = Retro.withAlpha(Color.parseColor("#F4EBD8"), 0.9f * a)
+        dot.color = Retro.withAlpha(MOONLIGHT, 0.9f * a)
         c.drawPath(moonLit, dot)
     }
 
@@ -283,6 +295,16 @@ class Sky(ctx: Context, private val screen: Screen, private val live: () -> Bool
     private companion object {
         val OVERCAST = Color.parseColor("#59636F")
         val STORM_GREY = Color.parseColor("#2F3540")
+        val NIGHT = Color.parseColor("#2A2F6E")
+        val DAWN = Color.parseColor("#D9725C")
+        val NOON = Color.parseColor("#3C8DB5")
+        val DUSK = Color.parseColor("#B4558A")
+        val SUNSET = Color.parseColor("#F08A4B")
+        val SUN = Color.parseColor("#F6C453")
+        val MOONGLOW = Color.parseColor("#9FB4E8")
+        val MOONLIGHT = Color.parseColor("#F4EBD8")
+        /** How long it drifts after showing before it eases to still. */
+        const val AWAKE_MS = 6000L
     }
 
     private fun hash(i: Int, salt: Int): Float {
