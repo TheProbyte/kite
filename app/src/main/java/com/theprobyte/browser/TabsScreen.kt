@@ -666,23 +666,22 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         if (inGroup != null) return
         outerScroll = grid.scrolled
         inGroup = g
-        grid.grouped = false
         grid.onTitle = { renameGroup(g) }
         grid.titleTone = g.tone
         grid.title = g.title()
         val list = gridList()
-        grid.set(list, gridCenter(list), 0, false, from = r)
+        grid.set(list, gridCenter(list), 0, false, from = r, grouped = false)
     }
 
-    /** Back from a group to every tab, the grid as it was. */
+    /** Back from a group to every tab, the open reversed: its tabs shrink back into its card as the rest fade in. */
     private fun closeGroup() {
+        val g = inGroup ?: return
         inGroup = null
-        grid.grouped = true
         grid.onTitle = null
         grid.titleTone = 0
         grid.title = title.text.toString()
         val list = gridList()
-        grid.set(list, gridCenter(list), ride.pileCount, false, fresh = true, scrollAt = outerScroll)
+        grid.set(list, gridCenter(list), ride.pileCount, false, fresh = true, scrollAt = outerScroll, grouped = true, into = g)
     }
 
     /** [t] dropped onto [onto] in the grid: a group of the two, or [t] into [onto]'s group. The pill undoes it. */
