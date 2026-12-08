@@ -186,6 +186,7 @@ class HoldRound(ctx: Context, private val glyph: Glyphs.G, private val accent: I
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                drainRun?.cancel(); drainRun = null
                 holding = true; start = System.currentTimeMillis()
                 Motion.squeeze(this, 0.9f); Press.light(this, e.x, e.y, true)
                 Buzz.buzz(this, Buzz.Kind.SOFT)
@@ -203,12 +204,14 @@ class HoldRound(ctx: Context, private val glyph: Glyphs.G, private val accent: I
         return true
     }
 
+    private var drainRun: Motion.Runner? = null
+
+    /** Let go early: what was filled drains back on a spring, from where it got to. */
     private fun drainLater() {
-        val from = k
-        val a = android.animation.ValueAnimator.ofFloat(from, 0f)
-        a.duration = 220
-        a.addUpdateListener { k = it.animatedValue as Float; invalidate() }
-        a.start()
+        drainRun?.cancel()
+        val s = Motion.settle(k)
+        s.to(0f)
+        drainRun = Motion.run(this, s, { v -> k = v.coerceAtLeast(0f); invalidate() }) { drainRun = null }
     }
 
     override fun onDraw(c: Canvas) {

@@ -1637,7 +1637,13 @@ class TidyScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val c = TidyCard(context, t) { keep -> decide(keep, flung = true) }
         card = c
         stack.addView(c, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        if (!first && Motion.on) { c.alpha = 0f; c.scaleX = 0.94f; c.scaleY = 0.94f; c.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(220).start() }
+        if (!first && Motion.on) {
+            // The next card rises from under the one that went, on the house spring.
+            c.alpha = 0f; c.scaleX = 0.94f; c.scaleY = 0.94f
+            val s = Motion.arrive(0f)
+            s.to(1f)
+            Motion.run(c, s, { k -> c.alpha = (k * 1.6f).coerceIn(0f, 1f); c.scaleX = 0.94f + 0.06f * k; c.scaleY = c.scaleX })
+        }
     }
 
     private fun decide(keep: Boolean, flung: Boolean = false) {

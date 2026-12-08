@@ -482,11 +482,13 @@ class GlassSlider(
         c.drawCircle(xv, cy, (10f + 2f * pressed) * d, knob)
     }
 
+    private val pressSpring = Motion.press(0f)
+    private var pressRun: Motion.Runner? = null
+
+    /** The knob swells under the thumb and settles back, on the press spring. */
     private fun press(on: Boolean) {
-        val a = android.animation.ValueAnimator.ofFloat(pressed, if (on) 1f else 0f)
-        a.duration = 160L
-        a.addUpdateListener { pressed = it.animatedValue as Float; invalidate() }
-        a.start()
+        pressSpring.to(if (on) 1f else 0f)
+        if (pressRun == null) pressRun = Motion.run(this, pressSpring, { v -> pressed = v; invalidate() }) { pressRun = null }
     }
 
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()

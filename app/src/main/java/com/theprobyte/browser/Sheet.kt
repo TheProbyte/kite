@@ -1141,9 +1141,21 @@ class MenuPop(ctx: Context, private val anchor: View, rows: List<Row>, private v
         closing = true
         runner?.cancel()
         onClosed()
-        card.animate().scaleX(0.9f).scaleY(0.9f).alpha(0f).setDuration(140).setStartDelay(0)
-            .setUpdateListener { shade = card.alpha }
-            .withEndAction { (parent as? ViewGroup)?.removeView(this) }.start()
+        // Away on the leave spring from wherever it is (still opening, say): shrinking a little as it fades.
+        card.animate().cancel()
+        val a0 = card.alpha
+        val s0 = card.scaleX
+        val s = Motion.leave(0f)
+        s.to(1f)
+        var gone = false
+        val remove = { if (!gone) { gone = true; (parent as? ViewGroup)?.removeView(this) } }
+        Motion.run(this, s, { k ->
+            val q = k.coerceIn(0f, 1f)
+            card.alpha = a0 * (1f - q)
+            card.scaleX = s0 + (0.9f - s0) * q; card.scaleY = card.scaleX
+            shade = card.alpha
+        }, remove)
+        postDelayed(remove, 500L)
     }
 
     /** One of the tiles across the top: a round glass button in the row's colour, and its word under it. */
