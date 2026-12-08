@@ -248,9 +248,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 s.to(0f)
                 Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f); browser.frost = a; browser.lift(a) }, done)
             }
-            else -> settle(0f, done = done)
+            else -> settle(0f, leaveSpeed, done = done)
         }
     }
+
+    /** Let go short of the tabs coming in, the finger's speed going back down (per second, negative). */
+    var leaveSpeed = 0f
 
     /** Where [r], in [v]'s own place, is on this page. */
     private fun toMine(v: View, r: RectF, out: RectF) {
@@ -393,7 +396,15 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     }
 
     // The browser is told it's on top again once, by the screen stack ([Screen.onShown]).
-    override fun onLeaving() { browser.handed = false }
+    // Shrinking back into the dock, the dock is the tabs page's to draw until it's there (handing it back at once
+    // showed it twice, the real one over the one still shrinking); otherwise it's the browser's again now.
+    override fun onLeaving() { if (openRun == null) browser.handed = false }
+
+    // Taken away before its shrinking finished (the stack's safety removal): the dock is the browser's again.
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        if (browser.handed && host.top() === browser) browser.handed = false
+    }
 
     override fun onShown() { build(false) }
 

@@ -287,7 +287,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private fun canMelt(): Boolean {
         val t = Tabs.now ?: return false
-        return dockShown && melts() && t.progress >= 100 && !finding && !picking && full.visibility != View.VISIBLE
+        // Never while something's over the browser (the tabs page carrying its dock): it'd come back melted.
+        return dockShown && melts() && t.progress >= 100 && !finding && !picking && full.visibility != View.VISIBLE && host.top() === this
     }
 
     /** A few seconds after the dock comes up (and nothing's touched it), it melts. */
@@ -550,7 +551,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 Buzz.buzz(this@BrowserScreen, Buzz.Kind.TICK)
                 s.settle(1f, speed)
             } else {
-                // Back down: the tabs page shrinks back into the dock and is gone.
+                // Back down: the tabs page shrinks back into the dock at the finger's speed and is gone.
+                s.leaveSpeed = speed
                 if (host.top() === s) host.pop()
             }
         }
@@ -670,7 +672,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val n = footNode ?: android.graphics.RenderNode("foot").also { footNode = it }
         n.setPosition(0, 0, width, height)
         val c = n.beginRecording()
-        if (dockUp && dock.width > 0) {
+        // The dock as it will be once the page is back (even while it's handed to the tabs page and not shown here).
+        if (dockShown && dock.width > 0) {
             c.save()
             c.translate(dock.left.toFloat(), dock.top.toFloat())
             dock.background?.let { it.setBounds(0, 0, dock.width, dock.height); it.draw(c) }
@@ -683,7 +686,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 c.restore()
             }
             c.restore()
-        } else if (line.visibility == View.VISIBLE && line.width > 0) {
+        } else if (!dockShown && line.width > 0) {
             c.save()
             c.translate(line.left.toFloat(), line.top.toFloat())
             line.draw(c)
