@@ -143,15 +143,22 @@ object Web {
     /** Whether [t] asks for the computer's version of its page (the tab's switch, or This site's always). */
     fun desktop(ctx: Context, t: Tab, url: String = t.url): Boolean = t.desktop || Sites.of(ctx, Address.host(url)).desktop
 
+    /** The widths Desktop site can lay a page out at (This site's Page width), and the usual one. */
+    val WIDTHS = intArrayOf(980, 1100, 1280, 1440)
+    const val USUAL = 1100
+
+    /** The width [url]'s site is laid out at with Desktop site. */
+    fun width(ctx: Context, url: String): Int = Sites.of(ctx, Address.host(url)).width.takeIf { it in WIDTHS } ?: USUAL
+
     /**
-     * Desktop site, beyond the computer's name for itself: a page laid out for any width gets a computer's (1100 px,
+     * Desktop site, beyond the computer's name for itself: a page laid out for any width gets a computer's ([width] px,
      * shown whole and zoomed out, as a computer would), and it isn't told the screen is touched. Kept up as the page
-     * changes its own viewport.
+     * changes its own viewport; run again with another width, the page is laid out again at that one, in place.
      */
-    const val WIDE = "(function(){if(window.__kiteWide)return;window.__kiteWide=1;var c='width=1100';" +
-        "function fix(){var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name=viewport]');" +
+    fun wide(width: Int): String = "(function(){window.__kiteWideC='width=$width';if(window.__kiteWide){window.__kiteWide();return}" +
+        "function fix(){var c=window.__kiteWideC;var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name=viewport]');" +
         "if(!m){m=document.createElement('meta');m.name='viewport';h.appendChild(m);}if(m.content!==c)m.content=c;}" +
-        "fix();try{new MutationObserver(fix).observe(document.head||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});}catch(e){}" +
+        "window.__kiteWide=fix;fix();try{new MutationObserver(fix).observe(document.head||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});}catch(e){}" +
         "try{Object.defineProperty(navigator,'maxTouchPoints',{get:function(){return 0}});}catch(e){}" +
         "try{Object.defineProperty(navigator,'userAgentData',{get:function(){return undefined}});}catch(e){}})()"
 
@@ -227,12 +234,12 @@ object Web {
 
             override fun onPageCommitVisible(view: WebView, url: String) {
                 // As early as the page can be reached: a computer's width for Desktop site.
-                if (desktop(view.context, t, url)) view.evaluateJavascript(WIDE, null)
+                if (desktop(view.context, t, url)) view.evaluateJavascript(wide(width(view.context, url)), null)
                 host.painted(t)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (desktop(view.context, t, url)) view.evaluateJavascript(WIDE, null)
+                if (desktop(view.context, t, url)) view.evaluateJavascript(wide(width(view.context, url)), null)
                 t.url = url
                 if (!view.title.isNullOrEmpty()) t.title = view.title!!
                 host.finished(t)

@@ -42,8 +42,18 @@ class SiteSheet(private val browser: BrowserScreen, private val t: Tab) : Sheet(
             site.zoom = zooms[i]
             keep()
         })
+        // How wide the computer's version is laid out: changed live, so you can see which suits the site.
+        val widths = Web.WIDTHS.toList()
+        val widthRow = Ui.pillsRow(context, "Page width with Desktop site", widths.map { "$it" },
+            widths.indexOf(Web.width(context, t.url)).coerceAtLeast(0)) { i ->
+            site.width = if (widths[i] == Web.USUAL) 0 else widths[i]
+            keep()
+            if (Web.desktop(context, t)) t.web?.evaluateJavascript(Web.wide(widths[i]), null)
+        }
+        widthRow.visibility = if (site.desktop || t.desktop) View.VISIBLE else View.GONE
         body.addView(Ui.row(context, "Desktop site", "Always ask $name for the computer's version",
-            Toggle(context, site.desktop) { v -> site.desktop = v; keep(); reloadOnClose = true }))
+            Toggle(context, site.desktop) { v -> site.desktop = v; keep(); reloadOnClose = true; widthRow.visibility = if (v || t.desktop) View.VISIBLE else View.GONE }))
+        body.addView(widthRow)
         body.addView(Ui.row(context, "Other sites' cookies", "Some sign-ins need them. ${if (prefs.thirdPartyCookies) "On" else "Off"} everywhere else",
             Toggle(context, site.cookies ?: prefs.thirdPartyCookies) { v -> site.cookies = if (v == prefs.thirdPartyCookies) null else v; keep(); reloadOnClose = true }))
         if (site.allowed.isNotEmpty()) {
