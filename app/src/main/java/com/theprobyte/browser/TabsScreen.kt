@@ -1955,6 +1955,7 @@ class CardArt(private val d: Float) {
     private val clip = Path()
     private val dst = RectF()
     private val tile = RectF()
+    private var liveWrap: android.graphics.RenderNode? = null
 
     /** The picture a card shows: the page as it was last on screen, or kept from before (an old blurry one doesn't count). */
     fun pictureOf(t: Tab): Bitmap? =
@@ -1974,15 +1975,18 @@ class CardArt(private val d: Float) {
             val p = Live.page
             val crop = max(r.width() / p.width(), r.height() / p.height())
             val s = crop + (r.width() / p.width() - crop) * fit
-            fill.color = Retro.BG
-            if (a < 0.999f) c.saveLayerAlpha(r, (255 * a).toInt()) else c.save()
-            c.drawRect(r, fill)
+            // Held in a node of its own, which fades it (the page drawn into a layer of the canvas came out blank).
+            val wrap = liveWrap ?: android.graphics.RenderNode("card-live").also { liveWrap = it }
+            wrap.setPosition(0, 0, p.width().toInt().coerceAtLeast(1), p.height().toInt().coerceAtLeast(1))
+            val rc = wrap.beginRecording()
+            rc.drawColor(Retro.BG)
+            rc.translate(-p.left, -p.top)
+            rc.drawRenderNode(live)
+            wrap.endRecording()
+            wrap.alpha = a.coerceIn(0f, 1f)
             c.translate(r.centerX() - p.width() * s / 2, r.top)
             c.scale(s, s)
-            c.translate(-p.left, -p.top)
-            c.clipRect(p)
-            c.drawRenderNode(live)
-            c.restore()
+            c.drawRenderNode(wrap)
             c.restore()
             return
         }
