@@ -717,6 +717,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val old = shownWeb
         // A slide still going finishes at once: its leaving page is put away before this one starts.
         slideEnd?.invoke()
+        ntpFade?.cancel(); ntpFade = null
         // What was showing (a page, or the new tab page), to slide out the way the finger went.
         val sliding = animate && from != 0 && Motion.on && stage.width > 0
         val leaving: View? = if (!sliding) null else old ?: newTab.takeIf { it.parent != null && it.visibility == View.VISIBLE }
@@ -741,8 +742,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (t.blank) {
             if (newTab.parent == null) stage.addView(newTab, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
             newTab.visibility = View.VISIBLE
+            newTab.alpha = 1f
             newTab.refresh()
-        } else if (newTab.parent != null && newTab !== leaving) stage.removeView(newTab)
+        } else if (newTab.parent != null && newTab !== leaving) {
+            // Going somewhere from a new tab: its sky fades away over the page coming in (never just gone).
+            if (animate && !sliding && Motion.on && isShown && newTab.visibility == View.VISIBLE && newTab.alpha > 0.02f) fadeNewTab()
+            else { newTab.alpha = 1f; stage.removeView(newTab) }
+        }
         fitTop(t.blank)
         val coming: View? = if (t.blank) newTab else web
         if (sliding && coming != null && coming !== leaving) slide(leaving, coming, from)
@@ -755,6 +761,19 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (dockShown) meltSoon()
         readLine()
         Tabs.save(context)
+    }
+
+    private var ntpFade: Motion.Runner? = null
+
+    /** The new tab page fading out over the page it became, then put away (unless a new tab is showing again). */
+    private fun fadeNewTab() {
+        newTab.bringToFront()
+        val s = Motion.leave(newTab.alpha)
+        s.to(0f)
+        ntpFade = Motion.run(stage, s, { k -> newTab.alpha = k.coerceIn(0f, 1f) }) {
+            ntpFade = null
+            if (Tabs.now?.blank != true) { stage.removeView(newTab); newTab.alpha = 1f }
+        }
     }
 
     private var slideRun: Motion.Runner? = null
