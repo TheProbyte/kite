@@ -437,6 +437,22 @@ class ReadLine(ctx: Context) : View(ctx) {
     private val fadePaint = Paint()
     private var fadeFor = -1
     private var fadeTone = 0
+    /** The fade in the page's colour before it changed, fading out under the new one. */
+    private val wasPaint = Paint()
+    private var wasTone = 0
+    private val toneK = Motion.text(1f)
+    /** The loading bar's light: fading in as a page starts and out once it's loaded (never just gone). */
+    private val loadA = Motion.text(0f)
+    private var lastLoad = 0f
+    /** The read dot beside the name, easing in (and the name making room for it) rather than appearing. */
+    private val markA = Motion.text(0f)
+    /** The name dipping out and back as it changes to another site's. */
+    private val sayA = Motion.leave(1f)
+    private var saying: String? = null
+    private var sayingWarn = false
+    private var cut: CharSequence = ""
+    private var cutFor = ""
+    private var cutW = -1
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.withAlpha(Retro.INK, 0.16f) }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Retro.MUSTARD }
     private val mark = RectF()
@@ -448,9 +464,14 @@ class ReadLine(ctx: Context) : View(ctx) {
     /** The navigation bar under it (the fade is deepest there, and its words stay above). */
     var inset = 0
         set(v) { if (field != v) { field = v; fadeFor = -1; invalidate() } }
-    /** The page's colour to fade into (Settings › Look › Page's colour), or 0 for the house background. */
+    /** The page's colour to fade into (Settings › Look › Page's colour), or 0 for the house background: a new one crossfades in. */
     var tone = 0
-        set(v) { if (field != v) { field = v; invalidate() } }
+        set(v) {
+            if (field == v) return
+            if (fadeFor > 0 && isShown && Motion.on) { wasPaint.shader = fadePaint.shader; wasTone = fadeTone; toneK.snap(0f); toneK.to(1f) }
+            field = v
+            invalidate()
+        }
     /** How clearly it shows: nothing while the dock is up over it, all of it once the dock has melted. */
     var lit = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -473,11 +494,18 @@ class ReadLine(ctx: Context) : View(ctx) {
     }
 
     fun set(host: String, warn: Boolean) {
-        if (host == this.host && warn == this.warn) return
-        this.host = host; this.warn = warn
+        if (host == (saying ?: this.host) && warn == (if (saying != null) sayingWarn else this.warn)) return
         contentDescription = "$host. Bring the bar up"
-        invalidate()
+        // Showing, the old name dips out and the new one comes back in its place; else it's simply the new one.
+        if (lit > 0.01f && isShown && Motion.on && this.host.isNotEmpty()) {
+            saying = host; sayingWarn = warn
+            sayA.to(0f)
+        } else { this.host = host; this.warn = warn; saying = null; sayA.snap(1f) }
+        go()
     }
+
+    /** Something here is moving: drawn again next frame. */
+    private fun go() { invalidate() }
 
     /** Where its name sits, as a pill of glass would hold it (in its own place): what the tabs grow out of. */
     fun namePill(out: RectF) {
@@ -493,6 +521,7 @@ class ReadLine(ctx: Context) : View(ctx) {
         val v = if (k < 0f) -1f else k.coerceIn(0f, 1f)
         if (abs(v - read) < 0.002f) return
         read = v
+        markA.to(if (v >= 0f) 1f else 0f)
         invalidate()
     }
 
@@ -501,6 +530,8 @@ class ReadLine(ctx: Context) : View(ctx) {
         if (k == loadK) return
         if (loadK < 0f && k >= 0f) clock.rest()
         loadK = k
+        if (k >= 0f) lastLoad = k
+        loadA.to(if (k >= 0f) 1f else 0f)
         invalidate()
     }
 
@@ -516,6 +547,11 @@ class ReadLine(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val h = height.toFloat()
         val foot = h - inset
+        val dt = clock.dt()
+        val now = clock.nowMs
+        var moving = toneK.step(dt, now) or loadA.step(dt, now) or markA.step(dt, now) or sayA.step(dt, now)
+        // The name gone out: the new one in its place, coming back.
+        saying?.let { n -> if (sayA.value <= 0.04f) { host = n; warn = sayingWarn; saying = null; sayA.to(1f); moving = true } }
         // The fade: clear at the top, deepening to the house background by the words and over the navigation bar,
         // where the page still shows faintly through it (no edge anywhere). It's there under a dock that's up too.
         val want = if (tone != 0) tone else Retro.BG
@@ -527,31 +563,41 @@ class ReadLine(ctx: Context) : View(ctx) {
                 intArrayOf(Retro.withAlpha(bg, 0f), Retro.withAlpha(bg, 0.22f), Retro.withAlpha(bg, 0.6f), Retro.withAlpha(bg, 0.8f), Retro.withAlpha(bg, 0.86f)),
                 floatArrayOf(0f, s * 0.35f, s * 0.7f, s, 1f), Shader.TileMode.CLAMP)
         }
+        val tk = toneK.value.coerceIn(0f, 1f)
+        if (tk < 1f && wasPaint.shader != null) {
+            wasPaint.alpha = 255
+            c.drawRect(0f, 0f, width.toFloat(), h, wasPaint)
+            fadePaint.alpha = (255 * tk).toInt()
+        } else { fadePaint.alpha = 255; wasPaint.shader = null }
         c.drawRect(0f, 0f, width.toFloat(), h, fadePaint)
         // Its words, mark and loading light only once the dock has melted into it.
-        if (lit <= 0.01f) return
+        if (lit <= 0.01f) { if (moving) postInvalidateOnAnimation() else clock.rest(); return }
         val cy = foot - 16 * d
         val color = if (warn) Retro.BRICK else Retro.INK
         val off = slide * 0.6f
         val a = lit.coerceIn(0f, 1f) * (1f - abs(slide) / (width * 0.5f)).coerceIn(0f, 1f)
-        words.color = Retro.withAlpha(color, a * 0.86f)
-        ink.color = Retro.withAlpha(if (warn) Retro.BRICK else Retro.DIM, a)
-        val text = TextUtils.ellipsize(host, words, width - 96 * d, TextUtils.TruncateAt.END)
+        val say = sayA.value.coerceIn(0f, 1f)
+        words.color = Retro.withAlpha(color, a * 0.86f * say)
+        ink.color = Retro.withAlpha(if (warn) Retro.BRICK else Retro.DIM, a * say)
+        // Cut to fit once per name and width, not every frame.
+        if (cutFor != host || cutW != width) { cutFor = host; cutW = width; cut = TextUtils.ellipsize(host, words, width - 96 * d, TextUtils.TruncateAt.END) }
+        val text = cut
         val tw = words.measureText(text, 0, text.length)
-        val markW = if (read >= 0f) 14 * d else 0f
+        val mk = markA.value.coerceIn(0f, 1f)
+        val markW = 14 * d * mk
         val x = (width - tw - 18 * d - markW) / 2f
         bandL = x - 28 * d
         bandR = x + tw + 18 * d + markW + 28 * d
-        // Loading: light gliding along a slim glass bar under the name.
+        // Loading: light gliding along a slim glass bar under the name, fading away once the page is in.
+        val la = loadA.value.coerceIn(0f, 1f)
         val loadingNow = loadK >= 0f && Motion.on
-        if (loadK >= 0f) {
+        if (la > 0.01f) {
             glowBox.set(x - 6 * d, cy + 9 * d, x + tw + 24 * d + markW, cy + 12 * d)
             glowBox.offset(off, 0f)
-            track.alpha = (41 * a).toInt()
+            track.alpha = (41 * a * la).toInt()
             c.drawRoundRect(glowBox, glowBox.height() / 2, glowBox.height() / 2, track)
             glowBox.inset(0f, -2.5f * d)
-            clock.dt()
-            glow.draw(c, glowBox, glowBox.height() / 2, loadK, a * 1.4f, clock.nowMs)
+            glow.draw(c, glowBox, glowBox.height() / 2, if (loadK >= 0f) loadK else 1f, a * 1.4f * la, now)
         }
         c.save()
         c.translate(off, 0f)
@@ -559,8 +605,8 @@ class ReadLine(ctx: Context) : View(ctx) {
         c.drawText(text, 0, text.length, x + 18 * d, cy + words.textSize * 0.35f, words)
         // Where you are on the page, as a scroll bar says it: a dot sliding down a short upright track beside
         // the site (never a line filling across, which reads as still loading).
-        val m = ((lit - 0.25f) / 0.75f).coerceIn(0f, 1f) * a
-        if (read >= 0f && m > 0f) {
+        val m = ((lit - 0.25f) / 0.75f).coerceIn(0f, 1f) * a * mk
+        if (m > 0f) {
             val mx = x + 18 * d + tw + 11 * d
             val half = 7 * d
             track.alpha = (41 * m).toInt()
@@ -568,10 +614,10 @@ class ReadLine(ctx: Context) : View(ctx) {
             c.drawRoundRect(mark, 1.25f * d, 1.25f * d, track)
             fill.alpha = (255 * m).toInt()
             val r = 2.75f * d
-            c.drawCircle(mx, cy - half + r * 0.6f + (2 * half - r * 1.2f) * read, r, fill)
+            c.drawCircle(mx, cy - half + r * 0.6f + (2 * half - r * 1.2f) * read.coerceAtLeast(0f), r, fill)
         }
         c.restore()
-        if (loadingNow) postInvalidateOnAnimation()
+        if (loadingNow || moving || la > 0.01f && loadK < 0f) postInvalidateOnAnimation() else clock.rest()
     }
 }
 
