@@ -461,6 +461,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         grid.visibility = if (g > 0f) View.VISIBLE else View.INVISIBLE
         page.content.alpha = (1f - g * 2.2f).coerceIn(0f, 1f)
         page.content.visibility = if (g >= 1f) View.INVISIBLE else View.VISIBLE
+        // While it fades the carousel stays still: drawn once into a layer, not again every frame of the zoom.
+        val layer = if (g > 0f && g < 1f && Motion.on) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        if (page.content.layerType != layer) page.content.setLayerType(layer, null)
         ride.hidden = if (g > 0f) ride.items.getOrNull(ride.center) else null
         if (g == 0f) grid.hidden = null
     }
@@ -604,8 +607,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
 
     /** Under the carousel: how to close one, or (private) the hold that closes them all. */
     private fun sayFoot() {
+        val held = privateSide && Tabs.all.any { it.isPrivate }
+        val key = held.toString()
+        if (key == footFor) return
+        footFor = key
         foot.removeAllViews()
-        if (privateSide && Tabs.all.any { it.isPrivate }) {
+        if (held) {
             foot.addView(HoldPill(context, "Hold to close them and forget their sites", Retro.TEAL, 900L, { host.note(it) }) { closePrivate() },
                 FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         } else {
@@ -1001,13 +1008,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             // Its page comes through the glass as it rises (from the dock it starts as glass alone).
             val seen = if (node != null) 0f else if (zoom) 1f else step(0.08f, 0.6f, kk)
-            if (seen > 0f) {
-                if (seen < 1f) {
-                    val save = c.saveLayerAlpha(now.left - 2 * d, now.top - 2 * d, now.right + 2 * d, now.bottom + 2 * d, (255 * seen).toInt())
-                    art.draw(c, t, now, radius, if (zoom) kk else 0f)
-                    c.restoreToCount(save)
-                } else art.draw(c, t, now, radius, if (zoom) kk else 0f)
-            }
+            if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen)
             if (!zoom) {
                 // The dock's own glass, clearing as it becomes the card.
                 val g = (1f - step(0.12f, 0.7f, kk)) * (if (browser.dockUp) 1f else step(0f, 0.12f, kk))
@@ -1033,11 +1034,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             } else edge.color = Retro.withAlpha(Retro.INK, 0.12f * (1f - kk))
             c.drawRoundRect(now, radius, radius, edge)
             val styled = if (zoom) 1f - step(0f, 0.4f, kk) else step(0.5f, 1f, kk)
-            if (styled > 0.01f) {
-                val save = c.saveLayerAlpha(now.left - 3 * d, now.top - 3 * d, now.right + 3 * d, now.bottom + 3 * d, (255 * styled).toInt())
-                art.rim(c, t, now, radius)
-                c.restoreToCount(save)
-            }
+            if (styled > 0.01f) art.rim(c, t, now, radius, styled)
             if (t === Tabs.now) {
                 val lit = if (zoom) 1f - step(0f, 0.4f, kk) else step(0.6f, 1f, kk)
                 if (lit > 0f) { ring.alpha = (255 * lit).toInt(); c.drawRoundRect(now, radius, radius, ring) }
@@ -1375,17 +1372,19 @@ class TabRide(ctx: Context) : View(ctx) {
         }
         if (alpha <= 0.01f) return
         val radius = 16 * d
-        val save = c.saveLayerAlpha(r.left - 4 * d, r.top - 4 * d, r.right + 4 * d, r.bottom + 4 * d, (255 * alpha).toInt())
-        if (t == null) { pile(c, radius); c.restoreToCount(save); return }
-        art.draw(c, t, r, radius, 0f)
-        art.rim(c, t, r, radius)
-        if (t === Tabs.now) c.drawRoundRect(r, radius, radius, ring)
+        if (t == null) {
+            // The pile alone fades through a layer (its fanned cards overlap); a card fades as it's drawn.
+            val save = c.saveLayerAlpha(r.left - 4 * d, r.top - 4 * d, r.right + 4 * d, r.bottom + 4 * d, (255 * alpha).toInt())
+            pile(c, radius); c.restoreToCount(save); return
+        }
+        art.draw(c, t, r, radius, 0f, alpha)
+        art.rim(c, t, r, radius, alpha)
+        if (t === Tabs.now) { ring.alpha = (255 * alpha).toInt(); c.drawRoundRect(r, radius, radius, ring) }
         if (t.isPrivate) {
-            ink.color = Retro.TEAL
+            ink.color = Retro.withAlpha(Retro.TEAL, alpha)
             ink.strokeWidth = 0f
             Glyphs.draw(c, Glyphs.G.EYE, r.right - 16 * d, r.top + 16 * d, 14 * d, ink)
         }
-        c.restoreToCount(save)
     }
 
     /** The middle card moved by the finger: up to close it, down (growing a little) to open it. */

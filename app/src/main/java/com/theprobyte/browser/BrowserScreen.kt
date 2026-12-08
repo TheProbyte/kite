@@ -449,6 +449,24 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         private var screen: TabsScreen? = null
         /** Let go before the tabs page was ready: whether it should land, and how fast it was going. */
         private var endedEarly: Pair<Boolean, Float>? = null
+        /**
+         * The finger moves on while the tabs page is made (a frame or two): it then glides up to the finger rather
+         * than jumping there, and follows it exactly from then on.
+         */
+        private var shown = 0f
+        private var catching = false
+        private val clock = Motion.Clock()
+        private val chase = object : Runnable {
+            override fun run() {
+                val s = screen ?: run { catching = false; return }
+                if (!catching) return
+                val dt = clock.dt()
+                shown += (k - shown) * (1f - kotlin.math.exp(-26f * dt))
+                if (abs(k - shown) < 0.004f) { shown = k; catching = false; clock.rest() }
+                s.reveal(shown)
+                if (catching) postOnAnimation(this)
+            }
+        }
 
         /** How far up the finger goes for the tabs to be all the way in. */
         private val reach get() = height * 0.42f
@@ -477,10 +495,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             // The picture of the page is taken first (a frame or so), then the tabs page goes on top.
             thumbNow {
                 val s = TabsScreen(host, this@BrowserScreen)
-                s.reveal(k)
+                s.reveal(0f)
                 host.push(s)
                 screen = s
-                endedEarly?.let { (land, v) -> finish(land, v) }
+                val early = endedEarly
+                if (early != null) { finish(early.first, early.second); return@thumbNow }
+                shown = 0f
+                catching = Motion.on && k > 0.01f
+                if (catching) { clock.rest(); postOnAnimation(chase) } else s.reveal(k)
             }
         }
 
@@ -491,7 +513,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                     // Never past all the way in: what's already there is what stays there when let go.
                     k = ((y0 - e.rawY - slop) / reach).coerceIn(0f, 1f)
                     // Until the tabs page is on (a frame or so), the dock stays as it is; then the page carries it up.
-                    screen?.reveal(k)
+                    if (!catching) screen?.reveal(k)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val vy = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
@@ -507,6 +529,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         private fun finish(land: Boolean, speed: Float) {
             val s = screen ?: return
             screen = null
+            catching = false
+            removeCallbacks(chase)
             if (land) {
                 Buzz.buzz(this@BrowserScreen, Buzz.Kind.TICK)
                 s.settle(1f, speed)
