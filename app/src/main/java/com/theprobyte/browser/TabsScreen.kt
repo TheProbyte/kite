@@ -461,6 +461,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.invalidate()
         // And picks up again as the card grows into its page.
         browser.calm(1f - k)
+        // The black bar over the page comes in as the tabs' light goes round the card (the page brings its own fade).
+        browser.barIn(step(0.6f, 1f, k))
         page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
         // The tabs' dock runs its coming in backwards: morphing into the page's dock, or sinking under the screen.
         applyDock(1f - k)
