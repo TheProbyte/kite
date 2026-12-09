@@ -14,7 +14,8 @@ import kotlin.math.sin
 /**
  * What the tabs sit on: always there, never a picture of a page. Four soft pools of light drift over the dark: the
  * biggest in the colour of the tab in the middle of the carousel (easing to the next as you slide), one in the colour
- * of the tab you're on, and two quiet house lights (teal and mustard), under a fine grain, a little darker at the foot
+ * of the tab you're on, and two quiet house lights (teal and mustard), each a little richer than its colour (`vivid`), so
+ * it reads through the frosted cards, under a fine grain, a little darker at the foot
  * where the dock sits. It moves for a while after something changes, then eases to still ([nudge] wakes it); its own
  * time slows with it, so waking never jumps. Nothing is made per frame: one round light, kept, drawn in each colour.
  */
@@ -24,7 +25,7 @@ class Ambient(ctx: Context) : View(ctx) {
         val c = Canvas(b)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = android.graphics.RadialGradient(SIZE / 2f, SIZE / 2f, SIZE / 2f,
-            intArrayOf(Color.argb(255, 0, 0, 0), Color.argb(150, 0, 0, 0), Color.argb(46, 0, 0, 0), 0),
+            intArrayOf(Color.argb(255, 0, 0, 0), Color.argb(175, 0, 0, 0), Color.argb(70, 0, 0, 0), 0),
             floatArrayOf(0f, 0.3f, 0.62f, 1f), android.graphics.Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), p)
     }
@@ -37,7 +38,7 @@ class Ambient(ctx: Context) : View(ctx) {
     /** Each pool's colour now and where it's heading (eased, so a slide to another tab shifts the light softly). */
     private val now = intArrayOf(Retro.TEAL, Retro.MUSTARD, Retro.TEAL, Retro.MUSTARD)
     private val want = IntArray(4)
-    private val strength = floatArrayOf(0.34f, 0.24f, 0.13f, 0.10f)
+    private val strength = floatArrayOf(0.52f, 0.38f, 0.21f, 0.16f)
     private var first = true
 
     private val clock = Motion.Clock()
@@ -48,10 +49,10 @@ class Ambient(ctx: Context) : View(ctx) {
 
     /** The colours from the tab in the middle ([middle]) and the tab you're on ([current]). */
     fun tones(middle: Tab?, current: Tab?) {
-        want[0] = middle?.let { tone(it) } ?: Retro.TEAL
-        want[1] = current?.let { tone(it) } ?: want[0]
-        want[2] = Retro.TEAL
-        want[3] = Retro.MUSTARD
+        want[0] = vivid(middle?.let { tone(it) } ?: Retro.TEAL)
+        want[1] = current?.let { vivid(tone(it)) } ?: want[0]
+        want[2] = vivid(Retro.TEAL)
+        want[3] = vivid(Retro.MUSTARD)
         if (first) { first = false; for (i in 0 until 4) now[i] = want[i] }
         nudge()
     }
@@ -94,7 +95,7 @@ class Ambient(ctx: Context) : View(ctx) {
         // Darker toward the foot, where the dock is, so its buttons sit on calm glass.
         if (footFor != height) {
             footFor = height
-            foot.shader = android.graphics.LinearGradient(0f, h * 0.62f, 0f, h, 0, Retro.withAlpha(Retro.BG, 0.72f),
+            foot.shader = android.graphics.LinearGradient(0f, h * 0.62f, 0f, h, 0, Retro.withAlpha(Retro.BG, 0.6f),
                 android.graphics.Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, h * 0.62f, w, h, foot)
@@ -128,6 +129,14 @@ class Ambient(ctx: Context) : View(ctx) {
         }
         if (t.blank) return Retro.TEAL
         return Retro.RING[(Address.site(Address.host(t.url)).hashCode() and 0x7fffffff) % Retro.RING.size]
+    }
+
+    /** [c] a little richer and brighter, so the light reads through the cards' frosted glass. */
+    private fun vivid(c: Int): Int {
+        Color.colorToHSV(c, hsv)
+        hsv[1] = (hsv[1] * 1.2f).coerceAtMost(1f)
+        hsv[2] = maxOf(hsv[2], 0.78f)
+        return Color.HSVToColor(hsv)
     }
 
     private companion object {
