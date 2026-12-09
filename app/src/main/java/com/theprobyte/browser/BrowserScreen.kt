@@ -859,6 +859,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             liveAt = now
             n.setPosition(0, 0, width, height)
             val c = n.beginRecording()
+            // What shows round the page here (the screen's own background, tinted by the wallpaper, above a page that
+            // sits a status bar down) goes with it too: left out, that band turned black as the card left.
+            c.save()
+            c.clipRect(stage.left + stage.translationX, stage.top + stage.translationY, stage.right + stage.translationX, stage.bottom + stage.translationY)
+            background?.draw(c)
+            c.restore()
             c.save()
             c.translate(stage.left + stage.translationX, stage.top + stage.translationY)
             stage.draw(c)
