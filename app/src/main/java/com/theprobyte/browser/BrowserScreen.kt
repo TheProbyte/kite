@@ -833,17 +833,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         return drew
     }
 
-    /** The colour along a picture of the page's foot: its last row at both edges (a bar of the site's sits mid-way). */
-    private fun footOf(b: Bitmap): Int {
-        val y = b.height - 1
-        var r = 0; var g = 0; var bl = 0; var n = 0
-        for (f in floatArrayOf(0.03f, 0.06f, 0.94f, 0.97f)) {
-            val p = b.getPixel((b.width * f).toInt().coerceIn(0, b.width - 1), y)
-            r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++
-        }
-        return Color.rgb(r / n, g / n, bl / n)
-    }
-
     private var liveNode: android.graphics.RenderNode? = null
     private var liveAt = -1L
 
@@ -1218,7 +1207,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                     if (kept !== bmp) bmp.recycle()
                     t.thumb = kept
                     // The picture reaches the page's foot (not the screenshots' top alone): its colour there, for the room under it.
-                    if (bottomEdge == stageAt[1] + stage.height) { t.footTone = footOf(kept); if (t === Tabs.now && roomNow) pageColor(t) }
+                    // Its colour along the foot is read from the screen just above the line's fade (that's over the picture's foot).
+                    if (t === Tabs.now && roomNow) footSoon(0)
                     
                     Shots.keep(context, t, kept)
                 }
@@ -1420,7 +1410,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         w.getLocationInWindow(at)
         val sa = IntArray(2)
         stage.getLocationInWindow(sa)
-        val b = minOf(at[1] + w.height, sa[1] + stage.height)
+        var b = minOf(at[1] + w.height, sa[1] + stage.height)
+        // Just above the line's fade, which reaches up over the page's foot in this very colour: read through it, the
+        // colour only ever found itself again, and a wrong one stayed.
+        if (line.visibility == View.VISIBLE && line.height > 0) {
+            val la = IntArray(2)
+            line.getLocationInWindow(la)
+            b = minOf(b, la[1])
+        }
         if (b < 2) return
         footReading = true
         try {

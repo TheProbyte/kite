@@ -81,7 +81,7 @@ habits. Read this before changing anything.
   (`KiteWeb.foot`, given as the navigation bar's inset), which only sites made for it (`viewport-fit=cover`) and WebViews that pass it on use; others
   run on under the line as before. This site › Room for its bar (`Site.room`) is the sure way: that one site's page ends
   just above the line (`fitStage`), the room under it and the line's fade in the colour along the page's own foot
-  (`Tab.footTone`, read from its picture, `footOf`, and again from the screen after a scroll, a tap, the keyboard or the page drawing on, `readFoot`, easing over, `roomTone`), so there's no edge between them.
+  (`Tab.footTone`, read from the screen just above the line's fade, never through it, as the page draws and after a scroll, a tap or the keyboard, `readFoot`, easing over, `roomTone`), so there's no edge between them.
 - Keep running when away (`KeepRunning`, the address's hold) is memory only and asked for each time: that tab's page
   isn't paused, and with Kite in the background a foreground service (`RunningService`, special use) shows a
   notification naming it (a private tab only as "a private tab") with Stop. Nothing else runs Kite in the background.
