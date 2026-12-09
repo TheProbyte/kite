@@ -499,7 +499,7 @@ class TopFade(ctx: Context) : View(ctx) {
     private val bandK = Motion.text(1f)
     private val soft = Paint()
     /** How far the bar's colour reaches down over the page's top, melting into it (the page's top is read just below). */
-    val softDp = 10f
+    val softDp = 26f
     /** How far the page sits below the top of the screen now (0: right under the bar). */
     var gap = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -539,15 +539,16 @@ class TopFade(ctx: Context) : View(ctx) {
         if (gap > 0.5f && band != 0) {
             solid.color = band
             c.drawRect(0f, 0f, w, gap, solid)
-            // Melting into the page over a few dp (a page whose top isn't one colour, a photo, meets it softly too),
-            // in even steps of the same colour: nothing made per frame as it eases. Less of it as the page slides under.
+            // Melting into the page (what scrolls up under it fades away into the bar rather than meeting an edge), in
+            // 1 dp steps of the same colour, eased out: nothing made per frame as it eases. Less of it as the page slides under.
             val d = resources.displayMetrics.density
             val reach = softDp * d
-            val steps = 10
+            val steps = softDp.toInt()
             val under = if (bar > 0) (gap / bar).coerceIn(0f, 1f) else 1f
             for (i in 0 until steps) {
-                val f = 1f - (i + 0.5f) / steps
-                soft.color = Retro.withAlpha(band, Color.alpha(band) / 255f * f * f * under)
+                val x = (i + 0.5f) / steps
+                val f = 1f - x * x * (3f - 2f * x)
+                soft.color = Retro.withAlpha(band, Color.alpha(band) / 255f * f * 0.92f * under)
                 c.drawRect(0f, gap + reach * i / steps, w, gap + reach * (i + 1) / steps, soft)
             }
         }

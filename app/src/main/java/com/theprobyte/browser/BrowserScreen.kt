@@ -118,7 +118,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** The dock stepped aside for typing into the page: it comes back when the keyboard goes. */
     private var hidForTyping = false
     /** How far the page sits below the top of the screen: the status bar's height, or 0 once it's under the bar (above init: show() moves it). */
-    private var edgeUnder = false
     /** This site › Room for its bar is on for the page shown: it sits between the status bar and the line, still. */
     private var roomNow = false
     /** Room for its bar: the room under the page, in the colour along the page's own foot, so page and line are one. */
@@ -259,37 +258,17 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     /**
-     * Where the page starts. A tab with no page runs to the top of the screen. A page that melts is laid out from the
-     * top of the screen to the bottom (under the status bar and the navigation bar) and never laid out again for this:
-     * near its top it's drawn a status bar lower, and as it's read down it glides up under the bar and the camera with
-     * the scroll (a translation only, so the page never reflows or jumps), the bar's fade coming in over it. With the dock
-     * that never melts, the page sits between the bars and the dock as before.
+     * Where the page starts. A tab with no page runs to the top of the screen. A page always starts below the status bar,
+     * never under it (the person asked): the bar above it is the page's own colour, melting softly down into it
+     * ([TopFade]), and it stays as the page is read down.
      */
     private fun edge() {
         val t = Tabs.now
         val blank = t == null || t.blank
-        val w = shownWeb
-        if (blank || !melts() || w == null || roomNow) {
-            stageTop(if (blank) 0 else top)
-            w?.translationY = 0f
-            edgeUnder = false
-            // The new tab page's sky runs to the top with nothing over it; a page between the bars has the bar's colour.
-            topFade.gap = top.toFloat()
-            lightBars()
-            return
-        }
-        stageTop(0)
-        // It glides up under the bar with the scroll itself, eased over the first 4 bar heights read: the page only ever
-        // moves as the finger moves it (on a spring of its own it ran against the scroll, and shook), never by itself,
-        // and in the same frame as the scroll (both are set here, as the page says it has scrolled).
-        val reach = top * 4f
-        val u = if (reach > 0f) (w.scrollY / reach).coerceIn(0f, 1f) else 1f
-        val want = top * (1f - u * u * (3f - 2f * u))
-        edgeUnder = want < top * 0.5f
-        // The bar's icons suit what's under them: the bar's colour (the page's top) or the fade over the page.
+        stageTop(if (blank) 0 else top)
+        shownWeb?.translationY = 0f
+        topFade.gap = top.toFloat()
         lightBars()
-        if (w.translationY != want) w.translationY = want
-        topFade.gap = want
     }
 
     override fun dockHeight(): Int = if (dockShown) dock.height + (6 * d).toInt() else if (line.visibility == View.VISIBLE) lineRoom else 0
@@ -396,7 +375,6 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private fun scrolledBy(y: Int, dy: Int) {
         footSoon()
         readLine()
-        edge()
         // Once melted it stays so (scrolling back up included) until the line is tapped.
         if (y <= 0) { scrolled = 0; return }
         if ((dy > 0) != (scrolled > 0)) scrolled = 0
@@ -1296,12 +1274,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     init { pill.slider = tabSlide }
 
     /** Where a tab's page starts in the stage's place: under the status bar, or a bar's height down. */
-    private fun topFor(t: Tab): Int = when {
-        t.blank -> 0
-        !prefs.hideDock -> top
-        Sites.of(context, Address.host(t.url)).room -> top
-        else -> 0
-    }
+    private fun topFor(t: Tab): Int = if (t.blank) 0 else top
 
     private fun startDrag() {
         dragging = true
@@ -1617,8 +1590,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Whether the page shown sits below the status bar (the bar is then its colour), rather than under it. */
     private fun headShows(): Boolean {
         val t = Tabs.now ?: return false
-        if (t.blank || top <= 0) return false
-        return roomNow || !melts() || !edgeUnder
+        return !t.blank && top > 0
     }
 
     /**
@@ -1630,8 +1602,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val t = Tabs.now ?: return
         val w = shownWeb ?: return
         if (!headShows() || t.web !== w || headReading || host.top() !== this || !w.isLaidOut || w.width == 0) return
-        // Only with the page at rest where it sits (not gliding up under the bar, nor sliding to another tab).
+        // Only with the page at rest where it sits (not sliding to another tab), and at its own top: the site's colour
+        // there, kept as it's read down (what scrolls under the bar never changes it), read again only back at the top.
         if (abs(topFade.gap - top) > 0.5f || w.translationX != 0f) return
+        if (w.scrollY > 0 && t.headTone != 0) return
         val at = IntArray(2)
         w.getLocationInWindow(at)
         val y = at[1] + (topFade.softDp * d).toInt() + 1
