@@ -676,6 +676,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     private fun setLift(k: Float) {
         liftK = k.coerceIn(0f, 1f)
+        // The bar's colour above a page that starts under it eases away as the page shrinks into its card.
+        topFade.alpha = if (stage.top > 0) (1f - liftK * 5f).coerceIn(0f, 1f) else 1f
         applyMelt(meltK)
     }
 
@@ -825,7 +827,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // A page draws in one place a frame: while the tabs' moving card is it, it's left out here.
         if (child === stage && pictureBehind() && cardHasPage?.invoke() == true) return false
         // The fade under the status bar goes with the page in the card too (left here, it vanished as the card moved off).
-        if (child === topFade && pictureBehind() && cardHasPage?.invoke() == true) return false
+        // Only where it lies over the page: above a page that starts under the bar, it stays here and fades as the card
+        // leaves (the card is the page alone, so it would be cut off there and the bar's colour would drop out).
+        if (child === topFade && stage.top == 0 && pictureBehind() && cardHasPage?.invoke() == true) return false
         val drew = super.drawChild(c, child, time)
         if (child === stage && roomNow && roomPaint.color != 0) {
             c.drawRect(stage.left.toFloat(), stage.bottom + stage.translationY, stage.right.toFloat(), height.toFloat(), roomPaint)
@@ -858,7 +862,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             c.translate(stage.left + stage.translationX, stage.top + stage.translationY)
             stage.draw(c)
             c.restore()
-            if (topFade.visibility == View.VISIBLE && topFade.height > 0) {
+            if (stage.top == 0 && topFade.visibility == View.VISIBLE && topFade.height > 0) {
                 c.translate(topFade.left.toFloat(), topFade.top.toFloat())
                 topFade.draw(c)
             }
@@ -1678,6 +1682,17 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             host.push(s)
             // Again once it's laid out, as a finger moving on would.
             s.post { s.post { s.reveal(k) } }
+        }
+    }
+    /** A swipe taken all the way up and back down again without letting go, held at [k]. */
+    fun demoRisingBack(k: Float) {
+        thumbNow {
+            val s = TabsScreen(host, this)
+            s.reveal(0.2f)
+            host.push(s)
+            s.postDelayed({ s.reveal(1f) }, 300)
+            s.postDelayed({ s.reveal(0f) }, 600)
+            s.postDelayed({ s.reveal(k) }, 900)
         }
     }
     /** A thumb resting on the address, then the swipe up starting from there. */
