@@ -113,6 +113,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private var roomNow = false
     /** Room for its bar: the room under the page, in the colour along the page's own foot, so page and line are one. */
     private val roomPaint = Paint()
+    /** The room's colour easing to a new one (never jumping) as the page's foot changes. */
+    private val roomK = Motion.text(1f)
+    private var roomFrom = 0
+    private var roomTo = 0
+    private var roomRun: Motion.Runner? = null
+    /** The page's foot, read again a moment after anything that may change it (one row of the screen, 64 across). */
+    private val footRow: Bitmap = Bitmap.createBitmap(64, 1, Bitmap.Config.ARGB_8888)
+    private var footReading = false
+    private val footLater = Runnable { readFoot() }
 
     init {
         Trackers.load(context)
@@ -181,6 +190,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) { touchX = e.x; touchY = e.y }
+        // A tap can change the page's foot (a bar of its own opening or closing): the room under it follows.
+        if (e.actionMasked == MotionEvent.ACTION_UP) footSoon(450)
         return super.dispatchTouchEvent(e)
     }
 
@@ -192,6 +203,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val ime = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         val typingInPage = ime && shownWeb?.hasFocus() == true
         bottom = b
+        // The keyboard coming or going moves the page's foot: read it again once it has.
+        footSoon(450)
         topFade.bar = t
         (topFade.layoutParams as LayoutParams).let { val h = t + (22 * d).toInt(); if (it.height != h) { it.height = h; topFade.layoutParams = it } }
         (stage.layoutParams as LayoutParams).let {
@@ -376,6 +389,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     }
 
     private fun scrolledBy(y: Int, dy: Int) {
+        footSoon()
         readLine()
         edge()
         // Once melted it stays so (scrolling back up included) until the line is tapped.
@@ -1306,13 +1320,13 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (host.top() === this) showDock()
     }
     override fun painted(t: Tab) {
-        if (t === Tabs.now) pullDone()
+        if (t === Tabs.now) { pullDone(); footSoon(200) }
         // Its picture goes once the page has drawn (a page going back down to where it was read, once it's there).
         if (cover.tab === t && !t.resume) cover.fade()
     }
 
     override fun finished(t: Tab) {
-        if (t === Tabs.now) { pullDone(); (host.top() as? TabsScreen)?.loading(t) }
+        if (t === Tabs.now) { pullDone(); (host.top() as? TabsScreen)?.loading(t); footSoon(1200) }
         tidy(t)
         // Back after a restart: down to where it was read to, once, under its picture; the picture fades only once the
         // page is there (and slid up under the bar as it'll be), so it never jumps in view.
@@ -1359,9 +1373,61 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // Under a page that ends above the line (Room for its bar), the line fades in the colour along the page's foot,
         // over the room filled with it: no edge between the page and the line.
         val foot = if (roomNow && t != null && !t.blank) (if (t.footTone != 0) t.footTone else t.tint) else 0
-        roomPaint.color = if (foot != 0) foot or (0xff shl 24) else Retro.BG
-        line.tone = if (roomNow) roomPaint.color else tone
+        val room = if (foot != 0) foot or (0xff shl 24) else Retro.BG
+        roomTone(room)
+        line.tone = if (roomNow) room else tone
         invalidate()
+    }
+
+    /** The room under the page to [c], easing over from what it was (at once when it isn't showing). */
+    private fun roomTone(c: Int) {
+        if (c == roomTo && roomPaint.color != 0) return
+        roomRun?.cancel(); roomRun = null
+        roomTo = c
+        if (!Motion.on || !isShown || !roomNow || roomPaint.color == 0) { roomPaint.color = c; invalidate(); return }
+        roomFrom = roomPaint.color
+        roomK.snap(0f); roomK.to(1f)
+        var run: Motion.Runner? = null
+        run = Motion.run(this, roomK, { k -> roomPaint.color = Retro.blend(roomFrom, roomTo, k.coerceIn(0f, 1f)); invalidate() }) {
+            if (roomRun === run) roomRun = null
+        }
+        roomRun = run
+    }
+
+    /** Read the page's foot again in a moment (after a scroll, a touch, the page drawing on): the room follows it. */
+    private fun footSoon(ms: Long = 300) {
+        if (!roomNow) return
+        main.removeCallbacks(footLater)
+        main.postDelayed(footLater, ms)
+    }
+
+    /**
+     * The colour along the page's own foot as it shows now, at its two edges (a bar of the site's sits mid-way, and the
+     * dock never reaches the edges): read once from a picture as the page loaded, a page that changed after kept a band
+     * of the wrong colour under it until it was opened again.
+     */
+    private fun readFoot() {
+        val t = Tabs.now ?: return
+        val w = shownWeb ?: return
+        if (!roomNow || t.blank || t.web !== w || footReading || host.top() !== this || !w.isLaidOut || w.width == 0) return
+        val at = IntArray(2)
+        w.getLocationInWindow(at)
+        val sa = IntArray(2)
+        stage.getLocationInWindow(sa)
+        val b = minOf(at[1] + w.height, sa[1] + stage.height)
+        if (b < 2) return
+        footReading = true
+        try {
+            PixelCopy.request(host.window, Rect(at[0], b - 2, at[0] + w.width, b), footRow, { ok ->
+                footReading = false
+                if (ok == PixelCopy.SUCCESS && t === Tabs.now && roomNow) {
+                    var r = 0; var g = 0; var bl = 0
+                    for (x in intArrayOf(0, 1, 62, 63)) { val p = footRow.getPixel(x, 0); r += Color.red(p); g += Color.green(p); bl += Color.blue(p) }
+                    val c = Color.rgb(r / 4, g / 4, bl / 4)
+                    if (c != t.footTone) { t.footTone = c; pageColor(t) }
+                }
+            }, main)
+        } catch (e: Exception) { footReading = false }
     }
 
     /** Dark icons over a light page colour, light ones otherwise. */
