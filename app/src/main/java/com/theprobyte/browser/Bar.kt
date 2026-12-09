@@ -447,9 +447,10 @@ class MarkArt(private val d: Float) {
 }
 
 /**
- * The top of the screen over a page: while the page sits below the status bar, the bar is the page's own colour (its
- * theme-color) or the screen's; once the page has slid up under the bar, a soft dark fade over it instead, deepest at
- * the very top, so the clock and the battery read over whatever the page shows. Never a hard edge.
+ * The top of the screen over a page: while the page sits below the status bar, the bar is the colour along the page's
+ * own top ([head], read from the screen; its theme-color until then), melting into the page over a few dp; once the
+ * page has slid up under the bar, a soft dark fade over it instead, deepest at the very top, so the clock and the
+ * battery read over whatever the page shows. Never a hard edge.
  */
 class TopFade(ctx: Context) : View(ctx) {
     private val solid = Paint()
@@ -458,17 +459,30 @@ class TopFade(ctx: Context) : View(ctx) {
     private var fadeTone = 1
     /** The fade in the colour before, fading out under a new page's. */
     private val was = Paint()
-    private var wasSolid = 0
     private val toneK = Motion.text(1f)
     private val clock = Motion.Clock()
     /** The page's own colour, or 0 for the screen's: a new one crossfades in. */
     var tone = 0
         set(v) {
             if (field == v) return
-            if (fadeFor > 0 && isShown && Motion.on) { was.shader = fade.shader; wasSolid = field; toneK.snap(0f); toneK.to(1f); clock.rest() }
+            if (fadeFor > 0 && isShown && Motion.on) { was.shader = fade.shader; toneK.snap(0f); toneK.to(1f) }
+            clock.rest()
             field = v
             invalidate()
         }
+    /**
+     * The colour along the top of the page itself, as it shows (0 until it's been read): the bar above a page that sits
+     * below it is this, so the two meet with no edge (a site's theme-color can be another colour than its page).
+     */
+    var head = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** The bar's colour above the page: easing from one to the next, never switched. */
+    private var bandTo = 0
+    private var bandFrom = 0
+    private val bandK = Motion.text(1f)
+    private val soft = Paint()
+    /** How far the bar's colour reaches down over the page's top, melting into it (the page's top is read just below). */
+    val softDp = 10f
     /** How far the page sits below the top of the screen now (0: right under the bar). */
     var gap = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -478,15 +492,47 @@ class TopFade(ctx: Context) : View(ctx) {
 
     init { isClickable = false; isFocusable = false }
 
+    /** The bar's colour as it shows now (0: none, the screen's own shows). */
+    private fun bandNow(): Int {
+        val k = bandK.value.coerceIn(0f, 1f)
+        if (k >= 1f) return bandTo
+        return when {
+            bandFrom != 0 && bandTo != 0 -> Retro.blend(bandFrom, bandTo, k)
+            bandTo != 0 -> Retro.withAlpha(bandTo, k)
+            else -> Retro.withAlpha(bandFrom, 1f - k)
+        }
+    }
+
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
-        val moving = toneK.step(clock.dt(), clock.nowMs)
+        val dt = clock.dt()
+        // The bar's colour: the page's own top once read, its theme-color until then; a new one eases in from the last.
+        val want = if (head != 0) head else tone
+        if (want != bandTo) {
+            val from = bandNow()
+            if (isShown && Motion.on && gap > 0.5f && (from != 0 || want != 0)) { bandFrom = from; bandK.snap(0f); bandK.to(1f) }
+            else bandK.snap(1f)
+            bandTo = want
+        }
+        val moving = toneK.step(dt, clock.nowMs) or bandK.step(dt, clock.nowMs)
         if (moving) postInvalidateOnAnimation() else clock.rest()
         val tk = toneK.value.coerceIn(0f, 1f)
         if (tk >= 1f) was.shader = null
-        if (gap > 0.5f && (tone != 0 || wasSolid != 0 && tk < 1f)) {
-            solid.color = if (tk < 1f) Retro.blend(if (wasSolid != 0) wasSolid else Retro.BG, if (tone != 0) tone else Retro.BG, tk) else tone
+        val band = bandNow()
+        if (gap > 0.5f && band != 0) {
+            solid.color = band
             c.drawRect(0f, 0f, w, gap, solid)
+            // Melting into the page over a few dp (a page whose top isn't one colour, a photo, meets it softly too),
+            // in even steps of the same colour: nothing made per frame as it eases. Less of it as the page slides under.
+            val d = resources.displayMetrics.density
+            val reach = softDp * d
+            val steps = 10
+            val under = if (bar > 0) (gap / bar).coerceIn(0f, 1f) else 1f
+            for (i in 0 until steps) {
+                val f = 1f - (i + 0.5f) / steps
+                soft.color = Retro.withAlpha(band, Color.alpha(band) / 255f * f * f * under)
+                c.drawRect(0f, gap + reach * i / steps, w, gap + reach * (i + 1) / steps, soft)
+            }
         }
         val k = if (bar > 0) (1f - gap / bar).coerceIn(0f, 1f) else 1f
         if (k <= 0.01f || height <= 0) return

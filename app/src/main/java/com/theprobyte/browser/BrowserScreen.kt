@@ -121,7 +121,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** The page's foot, read again a moment after anything that may change it (one row of the screen, 64 across). */
     private val footRow: Bitmap = Bitmap.createBitmap(64, 1, Bitmap.Config.ARGB_8888)
     private var footReading = false
-    private val footLater = Runnable { readFoot() }
+    private val footLater = Runnable { readFoot(); readHead() }
+    private val headRow: Bitmap = Bitmap.createBitmap(64, 1, Bitmap.Config.ARGB_8888)
+    private var headReading = false
 
     init {
         Trackers.load(context)
@@ -263,11 +265,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             edgeUnder = false
             // The new tab page's sky runs to the top with nothing over it; a page between the bars has the bar's colour.
             topFade.gap = top.toFloat()
+            lightBars()
             return
         }
         stageTop(0)
         // Under once read past twice the bar's height; back down only near the very top (no flicker in between).
         edgeUnder = if (edgeUnder) w.scrollY > top / 2 else w.scrollY > top * 2
+        // The bar's icons suit what's under them: the bar's colour (the page's top) or the fade over the page.
+        lightBars()
         val want = if (edgeUnder) 0f else top.toFloat()
         if (!animate || !Motion.on || !isLaidOut) {
             edgeRun?.cancel(); edgeRun = null
@@ -283,7 +288,11 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         var run: Motion.Runner? = null
         run = Motion.run(w, edgeSpring, { v ->
             if (w === shownWeb) { w.translationY = v; topFade.gap = v }
-        }) { if (edgeRun === run) edgeRun = null }
+        }) {
+            if (edgeRun === run) edgeRun = null
+            // Back down below the bar: its colour is the page's top as it is now.
+            if (!edgeUnder) footSoon(120)
+        }
         edgeRun = run
     }
 
@@ -929,7 +938,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         val coming: View? = if (t.blank) newTab else web
         if (sliding && coming != null && coming !== leaving) slide(leaving, coming, from)
         topFade.tone = t.tint
-        lightBars(t.tint)
+        topFade.head = t.headTone
+        lightBars()
         pageColor(t)
         fitStage()
         sayTab()
@@ -1313,7 +1323,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (picking && t === Tabs.now) endPick()
         if (t !== Tabs.now) return
         topFade.tone = 0
-        lightBars(0)
+        lightBars()
         sayTab()
         fitStage()
         // Going to a page always brings the dock up (melted or not); it melts again as usual, or is flicked down.
@@ -1357,7 +1367,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             // A light colour over a page drawn dark (Settings › Pages › Dark pages) would be a pale band: none then.
             val c = if (read != 0 && prefs.darkPages && Color.luminance(read) > 0.5f) 0 else read
             t.tint = c
-            if (t === Tabs.now) { topFade.tone = c; lightBars(c); pageColor(t) }
+            if (t === Tabs.now) { topFade.tone = c; lightBars(); pageColor(t) }
         }
     }
     override fun titled(t: Tab) { if (t === Tabs.now) sayTab() }
@@ -1396,7 +1406,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
 
     /** Read the page's foot again in a moment (after a scroll, a touch, the page drawing on): the room follows it. */
     private fun footSoon(ms: Long = 300) {
-        if (!roomNow) return
+        if (!roomNow && !headShows()) return
         main.removeCallbacks(footLater)
         main.postDelayed(footLater, ms)
     }
@@ -1437,9 +1447,55 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         } catch (e: Exception) { footReading = false }
     }
 
-    /** Dark icons over a light page colour, light ones otherwise. */
-    private fun lightBars(c: Int) {
+    /** Whether the page shown sits below the status bar (the bar is then its colour), rather than under it. */
+    private fun headShows(): Boolean {
+        val t = Tabs.now ?: return false
+        if (t.blank || top <= 0) return false
+        return roomNow || !melts() || !edgeUnder
+    }
+
+    /**
+     * The colour along the top of the page as it shows (at its two edges, as the foot is read), just under where the
+     * bar's colour melts into it: the bar above a page that sits below it is that colour, not the site's theme-color
+     * (which can be another colour than the page, a dark blue over a black page), so there's no edge between them.
+     */
+    private fun readHead() {
+        val t = Tabs.now ?: return
+        val w = shownWeb ?: return
+        if (!headShows() || t.web !== w || headReading || host.top() !== this || !w.isLaidOut || w.width == 0) return
+        // Only with the page at rest where it sits (not gliding up under the bar, nor sliding to another tab).
+        if (abs(topFade.gap - top) > 0.5f || w.translationX != 0f) return
+        val at = IntArray(2)
+        w.getLocationInWindow(at)
+        val y = at[1] + (topFade.softDp * d).toInt() + 1
+        if (y < 0 || y + 2 > height) return
+        headReading = true
+        try {
+            PixelCopy.request(host.window, Rect(at[0], y, at[0] + w.width, y + 2), headRow, { ok ->
+                headReading = false
+                if (ok == PixelCopy.SUCCESS && t === Tabs.now && headShows()) {
+                    var r = 0; var g = 0; var bl = 0
+                    for (x in intArrayOf(0, 1, 62, 63)) { val p = headRow.getPixel(x, 0); r += Color.red(p); g += Color.green(p); bl += Color.blue(p) }
+                    val c = Color.rgb(r / 4, g / 4, bl / 4)
+                    if (c != t.headTone) { t.headTone = c; topFade.head = c; lightBars() }
+                }
+            }, main)
+        } catch (e: Exception) { headReading = false }
+    }
+
+    private var barsLight: Boolean? = null
+
+    /** Dark icons over a light colour under the status bar (the page's top, or its theme-color), light ones otherwise. */
+    private fun lightBars() {
+        val t = Tabs.now
+        val c = when {
+            t == null || t.blank -> 0
+            headShows() && t.headTone != 0 -> t.headTone
+            else -> t.tint
+        }
         val light = c != 0 && Color.luminance(c) > 0.55f
+        if (barsLight == light) return
+        barsLight = light
         host.window.insetsController?.setSystemBarsAppearance(if (light) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
     }
