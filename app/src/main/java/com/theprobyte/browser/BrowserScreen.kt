@@ -964,6 +964,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         lightBars()
         pageColor(t)
         fitStage()
+        // Its colours along its top and foot, as it shows (a page not read since it was made in the background).
+        if (!t.blank && !sliding) footSoon(300)
         sayTab()
         // Hidden, the dock stays hidden on another tab too (until the line is tapped); up, it melts in a while.
         if (dockShown) meltSoon()
@@ -1023,6 +1025,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             coming.translationX = 0f
             cover.translationX = 0f
             if (carry) { side.translationX = 0f; side.fade() }
+            // Landed: the colours along its top and foot as it shows now.
+            footSoon(60)
             leaving?.let { v ->
                 v.translationX = 0f
                 // Put away, unless it's the one showing again (a quick slide back).
