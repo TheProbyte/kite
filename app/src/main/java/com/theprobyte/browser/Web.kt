@@ -59,16 +59,41 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
     }
 
     override fun dispatchApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
-        if (foot <= 0) return super.dispatchApplyWindowInsets(insets)
+        // A page sits below the status bar (never under it): nothing for it to keep clear at its top.
         val nav = insets.getInsets(android.view.WindowInsets.Type.navigationBars())
         val b = maxOf(nav.bottom, foot)
         val cut = insets.displayCutout
-        val safe = android.graphics.Insets.of(cut?.safeInsetLeft ?: 0, cut?.safeInsetTop ?: 0, cut?.safeInsetRight ?: 0, maxOf(cut?.safeInsetBottom ?: 0, b))
+        val safe = android.graphics.Insets.of(cut?.safeInsetLeft ?: 0, 0, cut?.safeInsetRight ?: 0, maxOf(cut?.safeInsetBottom ?: 0, b))
+        val bars = insets.getInsets(android.view.WindowInsets.Type.statusBars())
         val out = android.view.WindowInsets.Builder(insets)
+            .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(bars.left, 0, bars.right, bars.bottom))
             .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(nav.left, nav.top, nav.right, b))
             .setDisplayCutout(android.view.DisplayCutout(safe, cut?.boundingRectLeft, cut?.boundingRectTop, cut?.boundingRectRight, cut?.boundingRectBottom))
             .build()
         return super.dispatchApplyWindowInsets(out)
+    }
+
+    /**
+     * The page's top melting up into the black status bar above it (the browser's own pages): drawn with the page itself,
+     * held at the top of what shows as it scrolls, so it goes wherever the page goes and is in every picture of it.
+     */
+    var fadesTop = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private var fadePaint: android.graphics.Paint? = null
+
+    override fun onDrawForeground(c: android.graphics.Canvas) {
+        super.onDrawForeground(c)
+        if (!fadesTop || width == 0) return
+        val p = fadePaint ?: android.graphics.Paint().also {
+            it.isDither = true
+            it.shader = TopFade.shader(resources.displayMetrics.density)
+            fadePaint = it
+        }
+        // Drawn where the page's content is scrolled to: held at the top of what shows.
+        c.save()
+        c.translate(scrollX.toFloat(), scrollY.toFloat())
+        c.drawRect(0f, 0f, width.toFloat(), TopFade.SOFT_DP * resources.displayMetrics.density, p)
+        c.restore()
     }
 
     var pullable = false

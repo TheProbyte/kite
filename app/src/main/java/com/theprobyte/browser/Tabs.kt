@@ -28,7 +28,6 @@ class Tab(val id: Long, var url: String, var title: String) {
     /** The colour along the foot of its page as last seen (memory only): what fills the room under a page with a bar. */
     var footTone = 0
     /** The colour along the top of its page as last seen (memory only): the status bar's above a page that sits below it. */
-    var headTone = 0
     var progress = 100
     /** Trackers kept away on this page (since it last started loading). */
     @Volatile var blocked = 0
