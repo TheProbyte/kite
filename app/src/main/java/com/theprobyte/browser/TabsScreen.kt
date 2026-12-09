@@ -1299,12 +1299,13 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             // Shrinking, a picture of the page (not the live page) gives way to its card's picture as it lands.
             val seen = if (liveCard) 1f else if (shrinking) (if (node == null) 1f else step(0.55f, 1f, kk)) else if (node != null) 0f else 1f
-            // Coming in, the live page gives way to its picture over the last of the way (its motion has slowed to a
-            // stop by then, BrowserScreen.calm), so nothing on it stops all at once as the card lands; growing, the
-            // card's picture gives way to the live page over the first of it, as the page starts moving again.
+            // Coming in, the live page gives way to its picture between half and most of the way, while it still moves
+            // slowly (BrowserScreen.calm stops it only once the picture is all there: a video stopped in the card went
+            // black first); growing, the picture gives way to the live page once it has started moving again. One straight
+            // crossfade: the picture under the page, the page fading over it.
             val still = when {
-                liveCard && shrinking -> step(0.8f, 1f, kk)
-                liveCard && zoom -> 1f - step(0f, 0.2f, kk)
+                liveCard && shrinking -> step(0.5f, 0.85f, kk)
+                liveCard && zoom -> 1f - step(0.12f, 0.4f, kk)
                 else -> 0f
             }
             val fit = if (zoom) kk else 0f

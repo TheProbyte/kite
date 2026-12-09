@@ -1197,8 +1197,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
      * kept running. Nothing is read from the page ([Calm]).
      */
     fun calm(k: Float) {
-        val u = (k / 0.9f).coerceIn(0f, 1f)
-        calmWant = 1f - u * u * (3f - 2f * u)
+        // Down to a crawl while the page still shows, never stopped there (a video stopped while it was drawn in the card
+        // went black for a moment); stopped only once the card has become its picture, nearly all the way in.
+        val u = (k / 0.8f).coerceIn(0f, 1f)
+        calmWant = if (k >= 0.92f) 0f else maxOf(0.08f, 1f - u * u * (3f - 2f * u))
         sendCalm()
     }
 
