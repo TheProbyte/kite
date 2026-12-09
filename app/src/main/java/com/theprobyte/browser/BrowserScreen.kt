@@ -942,6 +942,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (sliding && coming != null && coming !== leaving) slide(leaving, coming, from)
         else side.gone()
         slideStart = 1f; slideSpeed = 0f
+        // A page slowed under the tabs before (left for another tab there): going again, at full speed.
+        if (host.top() === this) { calmWant = 1f; sendCalm() }
         topFade.tone = t.tint
         topFade.head = t.headTone
         lightBars()
@@ -1202,6 +1204,40 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }, UndoPill.HIDE_MS + 2500L)
     }
 
+    // ---- The page's own motion slowing as the tabs come up over it ----
+
+    /** What each page was last told to run at (1 as made): one slowed under the tabs is set going again once it's back. */
+    private val calmed = java.util.WeakHashMap<WebView, Float>()
+    private var calmWant = 1f
+    private var calmAt = 0L
+    private val calmLater = Runnable { sendCalm() }
+
+    /**
+     * The tabs [k] of the way in over the page (0 none, 1 all): its own motion (its animations, and videos playing
+     * without sound) runs slower and slower as they come, and is still once they're nearly in, so it never stops all at
+     * once as the card lands; it picks up again as the page comes back. Sound plays on (music, a talk), as does a tab
+     * kept running. Nothing is read from the page ([Calm]).
+     */
+    fun calm(k: Float) {
+        val u = (k / 0.9f).coerceIn(0f, 1f)
+        calmWant = 1f - u * u * (3f - 2f * u)
+        sendCalm()
+    }
+
+    private fun sendCalm() {
+        val w = shownWeb ?: return
+        val r = if (Tabs.now?.keepRunning == true) 1f else calmWant
+        val was = calmed[w] ?: 1f
+        if (r == was || (r != 0f && r != 1f && abs(r - was) < 0.03f)) return
+        val now = android.os.SystemClock.uptimeMillis()
+        // Each is a message to the page: at most one every 50 ms, but always the last, and still or full at once.
+        main.removeCallbacks(calmLater)
+        if (r != 0f && r != 1f && now - calmAt < 50) { main.postDelayed(calmLater, 50 - (now - calmAt)); return }
+        calmAt = now
+        if (r >= 1f) calmed.remove(w) else calmed[w] = r
+        w.evaluateJavascript(Calm.script(r), null)
+    }
+
     // ---- Sliding to the next tab, live ----
 
 
@@ -1425,6 +1461,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Back on top (a screen over it closed): the tab as it is now. */
     fun onTop() {
         wake()
+        // Whatever slowed it (the tabs over it), the page runs as made again.
+        calmWant = 1f; sendCalm()
         val t = Tabs.now ?: return
         if (t.blank) newTab.refresh()
         t.web?.let { Web.apply(it, t, prefs) }
@@ -2262,6 +2300,28 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
  * into it last drew it (across the top, fitting the width), so nothing moves as the card hands over; it fades once
  * the page has drawn ([fade]), or goes at once for another tab ([gone]). Never the blank dark of a page not yet drawn.
  */
+/**
+ * Kite's one line for slowing a page's own motion while the tabs come up over it (`BrowserScreen.calm`): the page's
+ * animations (Web Animations, which CSS animations and transitions are) and its videos playing without sound run at [r]
+ * of their own speed, held still near 0 and set back as they were at 1. Nothing is read or sent; audible media is left
+ * alone.
+ */
+private object Calm {
+    fun script(r: Float): String {
+        val rate = "%.3f".format(java.util.Locale.ROOT, r.coerceIn(0f, 1f))
+        return "(function(r){try{var d=document;" +
+            "if(d.getAnimations)d.getAnimations().forEach(function(a){" +
+            "if(a.__kr===undefined){if(r>=1)return;a.__kr=a.playbackRate;}" +
+            "if(r>=1){a.playbackRate=a.__kr;delete a.__kr;}else a.playbackRate=a.__kr*r;});" +
+            "[].forEach.call(d.querySelectorAll('video'),function(v){" +
+            "if(v.__kr===undefined){if(r>=1||v.paused||!(v.muted||!v.volume))return;v.__kr=v.playbackRate;}" +
+            "if(r>=1){v.playbackRate=v.__kr;if(v.__kh)v.play();delete v.__kr;delete v.__kh;return;}" +
+            "if(r<0.07){if(!v.paused){v.__kh=1;v.pause();}}" +
+            "else{if(v.__kh){v.__kh=0;v.play();}v.playbackRate=Math.max(0.0625,v.__kr*r);}});" +
+            "}catch(e){}})($rate)"
+    }
+}
+
 /**
  * The tab beside the page while a finger slides the address or the line sideways: its page as it was last on screen (the
  * picture its card shows), the new tab page, or its page in print, drawn where its own page will sit.

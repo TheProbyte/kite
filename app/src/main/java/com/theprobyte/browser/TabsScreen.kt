@@ -240,6 +240,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val k = k0.coerceIn(0f, 1f)
         openK = k
         browser.lift(k)
+        // The page's own motion slows as the tabs come in over it, still by the time they're all the way in.
+        browser.calm(k)
         browser.handed = true
         val t = ride.items.getOrNull(ride.center) ?: Tabs.now
         if (morph.tab !== t || !morph.on) {
@@ -393,7 +395,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 browser.handed = false
                 val s = Motion.leave(1f)
                 s.to(0f)
-                Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f); browser.lift(a) }, done)
+                Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f); browser.lift(a); browser.calm(a) }, done)
             }
             else -> settle(0f, leaveSpeed, done = done)
         }
@@ -457,6 +459,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val k = z.coerceIn(0f, 1f)
         morph.k = k
         morph.invalidate()
+        // And picks up again as the card grows into its page.
+        browser.calm(1f - k)
         page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
         // The tabs' dock runs its coming in backwards: morphing into the page's dock, or sinking under the screen.
         applyDock(1f - k)
@@ -1295,7 +1299,17 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             // Shrinking, a picture of the page (not the live page) gives way to its card's picture as it lands.
             val seen = if (liveCard) 1f else if (shrinking) (if (node == null) 1f else step(0.55f, 1f, kk)) else if (node != null) 0f else 1f
-            if (seen > 0f) art.draw(c, t, now, radius, if (zoom) kk else 0f, seen, live = liveCard)
+            // Coming in, the live page gives way to its picture over the last of the way (its motion has slowed to a
+            // stop by then, BrowserScreen.calm), so nothing on it stops all at once as the card lands; growing, the
+            // card's picture gives way to the live page over the first of it, as the page starts moving again.
+            val still = when {
+                liveCard && shrinking -> step(0.8f, 1f, kk)
+                liveCard && zoom -> 1f - step(0f, 0.2f, kk)
+                else -> 0f
+            }
+            val fit = if (zoom) kk else 0f
+            if (seen > 0f && still > 0f) art.draw(c, t, now, radius, fit, seen, live = false)
+            if (seen > 0f && still < 1f) art.draw(c, t, now, radius, fit, seen * (1f - still), live = liveCard)
             // The page's line (or the fade under its dock) goes with it, at its foot and its width: shrinking, it fades
             // as the page becomes its card; growing, it comes in so it's there as the page lands.
             val f = if (zoom) step(0.15f, 0.7f, kk) else 1f - step(0.1f, 0.6f, kk)
