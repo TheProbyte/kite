@@ -38,9 +38,9 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     private var lead = Glyphs.G.SEARCH
     private var leadColor = Retro.DIM
     private var loading = false
-    /** The loading line, eased: it follows the page's progress and fades out once it's whole. */
+    /** The loading line, eased: it follows the page's progress, fading in gently as a page starts and out once it's whole. */
     private val shown = Motion.text(0f)
-    private val fade = Motion.text(0f)
+    private val fade = Motion.gentle(0f)
     private val clock = Motion.Clock()
     /** How far a slide to the next tab has gone, and the words easing back after one that didn't go. */
     private var slide = 0f
@@ -103,7 +103,8 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
         }
         val p = t?.progress ?: 100
         val nowLoading = t != null && !t.blank && p < 100
-        if (nowLoading && !loading) { shown.snap(0.06f); fade.snap(1f) }
+        // A page starting (a tab slid to that's loaded afresh): its light comes up softly from where it is, never all at once.
+        if (nowLoading && !loading && fade.value < 0.05f) shown.snap(0.06f)
         loading = nowLoading
         shown.to(if (loading) (p / 100f).coerceAtLeast(0.08f) else 1f)
         fade.to(if (loading) 1f else 0f)
@@ -518,8 +519,8 @@ class ReadLine(ctx: Context) : View(ctx) {
     /** The fade in the page's colour before it changed, fading out under the new one. */
     private val wasPaint = Paint()
     private val toneK = Motion.text(1f)
-    /** The loading bar's light: fading in as a page starts and out once it's loaded (never just gone). */
-    private val loadA = Motion.text(0f)
+    /** The loading bar's light: fading in gently as a page starts and out once it's loaded (never just there or gone). */
+    private val loadA = Motion.gentle(0f)
     /** The read dot beside the name, easing in (and the name making room for it) rather than appearing. */
     private val markA = Motion.text(0f)
     /** The name dipping out and back as it changes to another site's. */
