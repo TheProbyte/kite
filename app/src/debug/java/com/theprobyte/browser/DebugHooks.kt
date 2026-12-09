@@ -54,6 +54,12 @@ object DebugHooks {
             "page_color" -> { tabs(0); browser(a) }
             "page" -> { tabs(0); browser(a) }
             "page_dark" -> { tabs(2); browser(a) }
+            "tab_sliding" -> {
+                // The address slid part way to the left and held: the next tab's page (seen a moment ago) beside this one.
+                tabs(1); val b = browser(a)
+                b.postDelayed({ b.select(0) }, 1800)
+                b.postDelayed({ b.demoSliding(0.4f) }, 3800)
+            }
             "page_reading" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoMelt() }, 2500) }
             "download" -> {
                 // A picture the page makes and lets go of at once, saved all the same: the pill says where it went.

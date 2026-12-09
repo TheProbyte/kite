@@ -19,6 +19,15 @@ import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.max
 
+
+/** A finger sliding the address (or the line) sideways, followed live by the pages: the browser's. */
+interface TabSlider {
+    /** The finger [dx] across since the slide was taken. */
+    fun move(dx: Float)
+    /** Let go at [dx], moving [vx] (px a second): the way it went to another tab (1 the next, -1 the one before), or 0. */
+    fun letGo(dx: Float, vx: Float, cancelled: Boolean): Int
+}
+
 /**
  * The address pill in the dock: a lock for a secure page, the site (or what was searched), and reload (stop
  * while loading) at its end. While the page loads, light fills its glass ([LoadGlow]). Tap to type an
@@ -177,6 +186,10 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
     private var downX = 0f
     private var downY = 0f
     private var sliding = false
+    /** The words' offset as the slide was taken (caught easing back), so the pages start from where they are. */
+    private var slideFrom = 0f
+    /** Who follows the slide live (the browser's pages); without one, only a finished slide goes to the next tab. */
+    var slider: TabSlider? = null
     private var held = false
     /** Held long enough for its menu: the rest of this touch is the menu's, never the dock's swipe. */
     val holding get() = held
@@ -204,12 +217,13 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
                     sliding = true
                     // Measured from here on, so the words don't jump by the slop as the slide is taken.
                     downX = e.x - slide
+                    slideFrom = slide
                     // Sideways is for tabs; down is left to the dock (a flick down melts it).
                     parent?.requestDisallowInterceptTouchEvent(true)
                     removeCallbacks(hold)
                     Press.up(this, e.x, e.y, false)
                 }
-                if (sliding) { slide = e.x - downX; invalidate() }
+                if (sliding) { slide = e.x - downX; invalidate(); slider?.move(slide - slideFrom) }
                 else if (abs(e.y - downY) > slop) removeCallbacks(hold)
             }
             MotionEvent.ACTION_UP -> {
@@ -220,9 +234,12 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
                     vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
                     val vx = vt?.xVelocity ?: 0f
                     vt?.recycle(); vt = null
-                    // Far enough, or flicked that way (as the line takes it).
-                    if (abs(dx) > 56 * d || (abs(vx) > 900 * d && abs(dx) > 16 * d && (vx < 0) == (dx < 0))) {
-                        onSwipe(if (dx < 0) 1 else -1)
+                    // The pages followed the finger: they say whether it went. Else far enough, or flicked that way.
+                    val went = slider?.letGo(dx - slideFrom, vx, false)
+                        ?: if (abs(dx) > 56 * d || (abs(vx) > 900 * d && abs(dx) > 16 * d && (vx < 0) == (dx < 0))) {
+                            onSwipe(if (dx < 0) 1 else -1); if (dx < 0) 1 else -1
+                        } else 0
+                    if (went != 0) {
                         // The new tab's words come in from the side the finger went to.
                         back.snap(-dx.coerceIn(-width * 0.4f, width * 0.4f) * 0.8f)
                     } else back.snap(dx)
@@ -242,7 +259,7 @@ class AddressPill(ctx: Context, private val onOpen: () -> Unit, private val onRe
                 removeCallbacks(hold)
                 Press.up(this, e.x, e.y, false)
                 vt?.recycle(); vt = null
-                if (sliding) { back.snap(slide); slide = 0f; back.to(0f); go() }
+                if (sliding) { slider?.letGo(slide - slideFrom, 0f, true); back.snap(slide); slide = 0f; back.to(0f); go() }
             }
         }
         return true

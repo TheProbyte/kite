@@ -60,6 +60,18 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private val stage = FrameLayout(context)
     /** A tab's picture from last time, over its page while the page is made and draws itself. */
     private val cover = Cover(context)
+    /** The tab beside the page while a finger slides the address or the line sideways (its picture), going with it. */
+    private val side = SidePage(context)
+    private var dragging = false
+    /** Where the page was as the finger took it (a slide still landing, or easing back, carries on from there). */
+    private var dragBase = 0f
+    private var dragX = 0f
+    /** Which tab is beside it: 1 the next (on the right, the finger going left), -1 the one before, 0 none. */
+    private var dragDir = 0
+    private var dragBack: Motion.Runner? = null
+    /** A slide to another tab let go part way: how far it still has to go (1 all of it) and how fast, for [slide]. */
+    private var slideStart = 1f
+    private var slideSpeed = 0f
     val newTab = NewTabPage(context, this)
     private val dock = DockBox()
     /** The thin line the dock melts into while you read. */
@@ -136,6 +148,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         background = Backdrop()
         addView(stage, LayoutParams(Ui.MATCH, Ui.MATCH))
         stage.addView(cover, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        stage.addView(side, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         addView(spot, LayoutParams(1, 1))
 
         // The dock: glass from edge to edge, its row above the navigation bar.
@@ -610,8 +623,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             }
         }
 
-        /** Sliding the line sideways, for the next tab (as the address pill does). */
+        /** Sliding the line sideways, for the next tab (as the address pill does), the pages following live. */
         private var sideways = false
+        /** Where the finger was as the slide was taken (the pages start from there, not a slop's jump). */
+        private var sideFrom = 0f
 
         /**
          * The line's own touches: a swipe up is taken from it (the tabs), a slide sideways goes to the next or the
@@ -623,7 +638,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                 MotionEvent.ACTION_MOVE -> {
                     if (active) { touch(e); return true }
                     val dx = e.rawX - x0
-                    if (sideways) { line.slide = dx; return true }
+                    if (sideways) { vt?.addMovement(e); line.slide = dx; tabSlide.move(dx - sideFrom); return true }
                     vt?.addMovement(e)
                     if (wants(e)) {
                         v.cancelLongPress()
@@ -635,8 +650,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                         v.cancelLongPress()
                         v.isPressed = false
                         sideways = true
+                        sideFrom = dx
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                         line.slide = dx
+                        tabSlide.move(0f)
                         return true
                     }
                 }
@@ -645,13 +662,14 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
                     if (sideways) {
                         sideways = false
                         val dx = e.rawX - x0
+                        vt?.addMovement(e)
                         vt?.let { it.computeCurrentVelocity(1000) }
                         val vx = vt?.xVelocity ?: 0f
                         vt?.recycle(); vt = null
-                        val go = e.actionMasked == MotionEvent.ACTION_UP && (abs(dx) > 56 * d || abs(vx) > 900 * d && abs(dx) > 16 * d)
+                        // The pages followed the finger: let go, they say whether it went to the next tab.
+                        val go = tabSlide.letGo(dx - sideFrom, vx, e.actionMasked != MotionEvent.ACTION_UP) != 0
                         // Let go, the words ease back to the middle (the next tab's name, when it went).
                         val from = if (go) -dx.coerceIn(-width * 0.3f, width * 0.3f) * 0.8f else dx
-                        if (go) step(if (dx < 0) 1 else -1)
                         // The words carry on at the finger's speed, the way it went.
                         slideBack(from, vx)
                         return true
@@ -899,6 +917,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         // What was showing (a page, or the new tab page), to slide out the way the finger went.
         val sliding = animate && from != 0 && Motion.on && stage.width > 0
         val leaving: View? = if (!sliding) null else old ?: newTab.takeIf { it.parent != null && it.visibility == View.VISIBLE }
+        // Not sliding (animations off, or another way here): anything a finger moved aside is back in place.
+        if (!sliding) { old?.translationX = 0f; newTab.translationX = 0f; cover.translationX = 0f; side.gone(); dragDir = 0; dragX = 0f }
         val fresh = !t.blank && t.web == null
         if (waiting !== t) waiting = null
         if (fresh && later) waiting = t
@@ -937,6 +957,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         fitTop(t.blank)
         val coming: View? = if (t.blank) newTab else web
         if (sliding && coming != null && coming !== leaving) slide(leaving, coming, from)
+        else side.gone()
+        slideStart = 1f; slideSpeed = 0f
         topFade.tone = t.tint
         topFade.head = t.headTone
         lightBars()
@@ -973,23 +995,34 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private fun slide(leaving: View?, coming: View, from: Int) {
         val w = stage.width.toFloat()
         val gap = 12 * d
-        val s = Motion.land(1f)
+        // Let go part way through a finger's slide, it carries on from there at the finger's speed.
+        val k0 = slideStart
+        val s = Motion.land(k0)
+        s.snap(k0, slideSpeed)
         s.to(0f)
+        // The tab's picture that came in beside the page stays over its page as it lands (a page put back on the screen
+        // can take a frame to draw, and it's already in view), then fades into it; its own cover does that for a page
+        // being made, and the new tab page draws at once.
+        val carry = k0 < 1f && side.visibility == View.VISIBLE && side.tab === Tabs.now && coming !== newTab && cover.visibility != View.VISIBLE
+        if (!carry) side.gone()
         fun at(k: Float) {
             coming.translationX = from * (w + gap) * k
             cover.translationX = coming.translationX
+            if (carry) side.translationX = coming.translationX
             leaving?.translationX = -from * (w + gap) * (1f - k)
         }
-        at(1f)
+        at(k0)
         leaving?.bringToFront()
         coming.bringToFront()
         cover.bringToFront()
+        if (carry) side.bringToFront()
         if (leaving === newTab) newTab.bringToFront()
         val end = {
             slideRun?.cancel(); slideRun = null
             slideEnd = null
             coming.translationX = 0f
             cover.translationX = 0f
+            if (carry) { side.translationX = 0f; side.fade() }
             leaving?.let { v ->
                 v.translationX = 0f
                 // Put away, unless it's the one showing again (a quick slide back).
@@ -1104,9 +1137,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         return if (last >= 0) last + 1 else at
     }
 
-    fun select(i: Int, from: Int = 0, later: Boolean = false) {
+    fun select(i: Int, from: Int = 0, later: Boolean = false, snap: Boolean = true) {
         if (i !in Tabs.all.indices) return
-        thumbNow()
+        // (A live slide took the page's picture as the finger took it: now it's moved aside.)
+        if (snap) thumbNow()
         Tabs.current = i
         show(Tabs.all[i], from = from, later = later)
     }
@@ -1181,6 +1215,113 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         }, UndoPill.HIDE_MS + 2500L)
     }
 
+    // ---- Sliding to the next tab, live ----
+
+
+    /**
+     * The pages follow a finger sliding the address or the line sideways: the page you're on goes with it and the next
+     * tab (or the one before) comes in beside it, as its picture; let go past a quarter of the way, or flicked, it carries
+     * on at the finger's speed into that tab (its page taking over from its picture), else both ease back.
+     */
+    val tabSlide = object : TabSlider {
+        override fun move(dx: Float) {
+            if (host.top() !== this@BrowserScreen || stage.width == 0) return
+            if (!dragging) startDrag()
+            val n = Tabs.all.size
+            val w = stage.width + 12 * d
+            // With one tab, it gives a little and comes back: there's nowhere to go.
+            val x = (if (n < 2) dx * 0.2f else dragBase + dx).coerceIn(-w, w)
+            val dir = if (n < 2) 0 else if (x < 0f) 1 else if (x > 0f) -1 else dragDir
+            if (dir != dragDir || (dir != 0 && side.tab == null)) {
+                dragDir = dir
+                if (dir == 0) side.gone() else Tabs.all[(Tabs.current + dir + n) % n].let { nb ->
+                    side.show(nb, (topFor(nb) - (stage.layoutParams as LayoutParams).topMargin).toFloat())
+                    // A tab not seen since a restart: its kept picture, read in the background (its page in print until then).
+                    if (nb.thumb == null && nb.shot == null) Shots.load(context, listOf(nb)) { side.invalidate() }
+                }
+            }
+            dragX = x
+            placeDrag(x)
+        }
+
+        override fun letGo(dx: Float, vx: Float, cancelled: Boolean): Int {
+            if (!dragging) return 0
+            dragging = false
+            val n = Tabs.all.size
+            val x = dragX
+            val w = stage.width + 12 * d
+            val quick = abs(vx) > 700 * d
+            val flung = quick && abs(x) > 12 * d && (vx < 0f) == (x < 0f)
+            // Past a quarter of the way it goes, unless flicked back the other way.
+            val far = abs(x) > stage.width * 0.25f && !(quick && (vx < 0f) != (x < 0f))
+            if (!cancelled && n >= 2 && dragDir != 0 && (far || flung) && host.top() === this@BrowserScreen) {
+                val dir = dragDir
+                Buzz.buzz(this@BrowserScreen, Buzz.Kind.TICK)
+                // The slide carries on from here, at the finger's speed (in parts of the way a second).
+                slideStart = (1f + dir * x / w).coerceIn(0f, 1f)
+                slideSpeed = dir * vx / w
+                dragDir = 0; dragX = 0f
+                select((Tabs.current + dir + n) % n, from = dir, snap = false)
+                return dir
+            }
+            if (n < 2 && !cancelled && abs(dx) > 56 * d) Buzz.buzz(this@BrowserScreen, Buzz.Kind.REJECT)
+            easeBack(vx)
+            return 0
+        }
+    }
+
+    init { pill.slider = tabSlide }
+
+    /** Where a tab's page starts in the stage's place: under the status bar, or a bar's height down. */
+    private fun topFor(t: Tab): Int = when {
+        t.blank -> 0
+        !prefs.hideDock -> top
+        Sites.of(context, Address.host(t.url)).room -> top
+        else -> 0
+    }
+
+    private fun startDrag() {
+        dragging = true
+        // Caught while a slide lands or the pages ease back: carried on from where the page is, never a jump.
+        val now = dragShown()?.translationX ?: 0f
+        val base = if (dragBack != null) dragX else if (slideRun != null) now else 0f
+        dragBack?.cancel(); dragBack = null
+        slideEnd?.invoke()
+        dragBase = base
+        if (side.visibility != View.VISIBLE) side.gone()
+        // The page as it is now, for its picture beside the next one if the finger comes back to it.
+        if (base == 0f) thumbNow()
+        placeDrag(base)
+    }
+
+    /** What shows of the tab you're on: its page, or the new tab page. */
+    private fun dragShown(): View? = shownWeb ?: newTab.takeIf { it.parent != null && Tabs.now?.blank == true }
+
+    private fun placeDrag(x: Float) {
+        dragShown()?.translationX = x
+        cover.translationX = x
+        side.translationX = x + dragDir * (stage.width + 12 * d)
+    }
+
+    /** Let go short: the page eases back into place at the finger's speed and the tab beside it goes back out. */
+    private fun easeBack(vx: Float) {
+        val w = stage.width + 12 * d
+        if (!Motion.on || w <= 0f) { endDrag(); return }
+        val s = Motion.land(dragX / w)
+        s.snap(dragX / w, vx / w)
+        s.to(0f)
+        var run: Motion.Runner? = null
+        run = Motion.run(stage, s, { u -> dragX = u * w; placeDrag(dragX) }) { if (dragBack === run) { dragBack = null; endDrag() } }
+        dragBack = run
+    }
+
+    private fun endDrag() {
+        dragX = 0f
+        dragDir = 0
+        placeDrag(0f)
+        side.gone()
+    }
+
     private fun step(dir: Int) {
         val n = Tabs.all.size
         if (n < 2) { Buzz.buzz(this, Buzz.Kind.REJECT); return }
@@ -1195,7 +1336,8 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         if (host.top() !== this) { done(); return }
         if (t.blank) { snapNewTab(t, done); return }
         val w = shownWeb
-        if (w == null || !w.isLaidOut || w.width == 0) { done(); return }
+        // Not while a finger has it moved aside (the picture would be of the page half off the screen).
+        if (w == null || !w.isLaidOut || w.width == 0 || w.translationX != 0f) { done(); return }
         val at = IntArray(2)
         w.getLocationInWindow(at)
         // The page's top as it shows (a card shows no more; a loaded tab grows as the page itself), sharp enough for a
@@ -1237,7 +1379,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
      */
     private fun snapNewTab(t: Tab, done: () -> Unit) {
         val v = newTab
-        if (v.parent == null || v.visibility != View.VISIBLE || !v.isLaidOut || v.width == 0) { done(); return }
+        if (v.parent == null || v.visibility != View.VISIBLE || !v.isLaidOut || v.width == 0 || v.translationX != 0f) { done(); return }
         val at = IntArray(2)
         v.getLocationInWindow(at)
         val top = maxOf(at[1], 0)
@@ -1419,7 +1561,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     private fun readFoot() {
         val t = Tabs.now ?: return
         val w = shownWeb ?: return
-        if (!roomNow || t.blank || t.web !== w || footReading || host.top() !== this || !w.isLaidOut || w.width == 0) return
+        if (!roomNow || t.blank || t.web !== w || footReading || host.top() !== this || !w.isLaidOut || w.width == 0 || w.translationX != 0f) return
         val at = IntArray(2)
         w.getLocationInWindow(at)
         val sa = IntArray(2)
@@ -1757,6 +1899,9 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         postDelayed({ Press.up(pill, pill.width * 0.55f, pill.height / 2f, false); demoRising(k) }, 700)
     }
     fun demoMelt() = hideDock()
+
+    /** Screenshots: a finger [k] of the width across the address to the left, held there (the next tab beside the page). */
+    fun demoSliding(k: Float) = tabSlide.move(-k * width)
     fun demoReader() { Tabs.now?.let { reader(it) } }
     fun demoSite() { Tabs.now?.let { siteSheet(it) } }
     fun demoPeek() { Tabs.now?.let { peek("https://trailbook.example/ridge-loop", it) } }
@@ -2130,6 +2275,58 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
  * into it last drew it (across the top, fitting the width), so nothing moves as the card hands over; it fades once
  * the page has drawn ([fade]), or goes at once for another tab ([gone]). Never the blank dark of a page not yet drawn.
  */
+/**
+ * The tab beside the page while a finger slides the address or the line sideways: its page as it was last on screen (the
+ * picture its card shows), the new tab page, or its page in print, drawn where its own page will sit.
+ */
+private class SidePage(ctx: android.content.Context) : View(ctx) {
+    var tab: Tab? = null
+        private set
+    /** How much lower than this place its own page starts (a page between the bars beside one that runs to the top). */
+    private var lift = 0f
+    private val art = CardArt(ctx.resources.displayMetrics.density)
+    private val r = RectF()
+    private var run: Motion.Runner? = null
+
+    // Hidden, not gone: coming and going never lays the pages out again.
+    init { visibility = INVISIBLE; isClickable = false; isFocusable = false }
+
+    fun show(t: Tab, lift: Float) {
+        run?.cancel(); run = null
+        tab = t
+        this.lift = lift
+        alpha = 1f
+        visibility = VISIBLE
+        invalidate()
+    }
+
+    fun gone() {
+        run?.cancel(); run = null
+        tab = null
+        visibility = INVISIBLE
+        translationX = 0f
+        alpha = 1f
+    }
+
+    /** Fades away over its page, there under it now. */
+    fun fade() {
+        if (visibility != VISIBLE || run != null) return
+        if (!Motion.on) { gone(); return }
+        val s = Motion.text(1f)
+        s.to(0f)
+        run = Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f) }) { run = null; gone() }
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val t = tab ?: return
+        c.drawColor(Retro.BG)
+        r.set(0f, lift, width.toFloat(), height + maxOf(lift, 0f))
+        art.draw(c, t, r, 0f, 1f)
+        // A kept picture just read back fades in over its paper.
+        if (t.shotAt > 0L && android.os.SystemClock.uptimeMillis() - t.shotAt < CardArt.FADE_MS) postInvalidateOnAnimation()
+    }
+}
+
 private class Cover(ctx: android.content.Context) : View(ctx) {
     var tab: Tab? = null
         private set
