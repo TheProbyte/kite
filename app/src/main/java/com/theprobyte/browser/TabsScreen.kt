@@ -1203,7 +1203,12 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         private val slabAt = RectF()
         private val sheet = Retro.withAlpha(Retro.SHEET, 0.96f)
 
+        /** Whether the foot was drawn in the last frame (else its drawing may be gone). */
+        private var footDrawn = false
+        private var footHad = false
+
         override fun onDraw(c: Canvas) {
+            footHad = footDrawn; footDrawn = false
             if (!on) return
             card(c)
             val kk = k.coerceIn(0f, 1f)
@@ -1297,6 +1302,10 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             // Growing, recorded each time it starts to come in (after the tab is chosen, so it says the right site; and
             // again if it's pulled back out of sight and in again), then only faded.
             if (zoom) { if (f <= 0f) foot = null else if (foot == null) foot = browser.footPicture() }
+            // A drawing left out of a frame is let go by Android: swiped up past where it fades, or back down to the
+            // start, and in again, it's made again (kept, it drew nothing, and the page's foot dropped out).
+            if (f > 0f && (!footHad || foot?.hasDisplayList() != true)) this.foot = browser.footPicture()
+            footDrawn = f > 0f
             val foot = if (f > 0f) foot else null
             if (foot != null && pageR.width() > 0f) {
                 val s = now.width() / pageR.width()
