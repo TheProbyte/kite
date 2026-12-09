@@ -2386,8 +2386,24 @@ private class SidePage(ctx: android.content.Context) : View(ctx) {
         r.set(0f, lift, w, lift + b.height * s)
         if (r.bottom < h && h - r.bottom <= s * 1.5f) r.bottom = h
         // Under a page that ends above the line (room for its bar), the room in its colour.
-        if (r.bottom < h) { under.color = if (t.footTone != 0) t.footTone or (0xff shl 24) else Retro.BG; c.drawRect(0f, r.bottom, w, h, under) }
+        // Not read yet, its picture's own foot.
+        if (r.bottom < h) { under.color = if (t.footTone != 0) t.footTone or (0xff shl 24) else footOf(b); c.drawRect(0f, r.bottom, w, h, under) }
         c.drawBitmap(b, null, r, paint)
+    }
+
+    private var footFrom: android.graphics.Bitmap? = null
+    private var footSeen = 0
+
+    /** The colour along [b]'s last row (two of three places agreeing; else the page's dark), read once a picture. */
+    private fun footOf(b: android.graphics.Bitmap): Int {
+        if (footFrom === b) return footSeen
+        val y = b.height - 1
+        val l = b.getPixel(minOf(2, b.width - 1), y)
+        val m = b.getPixel(b.width / 2, y)
+        val r = b.getPixel(maxOf(b.width - 3, 0), y)
+        footSeen = (if (l == m || l == r) l else if (m == r) m else Retro.BG) or (0xff shl 24)
+        footFrom = b
+        return footSeen
     }
 }
 
