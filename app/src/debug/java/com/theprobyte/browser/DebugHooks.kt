@@ -84,12 +84,18 @@ object DebugHooks {
             "tabs_rising" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.5f) }, 2500) }
             "tabs_rising_early" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.22f) }, 2500) }
             "tabs_rising_held" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoHeldRising(0.15f) }, 2000) }
-            "tabs_rising_room", "tabs_rising_room_back" -> {
-                Sites.keep(a, "lumen.example", Site(room = true))
+            "tabs_rising_room", "tabs_rising_room_low", "tabs_rising_room_back", "tabs_rising_line_low" -> {
+                Sites.keep(a, "lumen.example", Site(room = shot != "tabs_rising_line_low"))
                 Tabs.useDemo(listOf(Tabs.make("https://lumen.example/explore", "Explore · Lumen")), 0)
                 val b = browser(a)
                 b.postDelayed({ b.demoMelt() }, 2000)
-                b.postDelayed({ if (shot == "tabs_rising_room") b.demoRising(0.06f) else b.demoRisingBack(0.06f) }, 3500)
+                b.postDelayed({
+                    when (shot) {
+                        "tabs_rising_room" -> b.demoRising(0.3f)
+                        "tabs_rising_room_back" -> b.demoRisingBack(0.06f)
+                        else -> b.demoRising(0.06f)
+                    }
+                }, 3500)
             }
             "tabs_rising_line" -> {
                 tabs(0); val b = browser(a)
