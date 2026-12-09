@@ -503,20 +503,18 @@ class TopFade(ctx: Context) : View(ctx) {
         const val SOFT_DP = 48f
 
         /**
-         * Black easing out to nothing over [SOFT_DP], smoothly at both ends (no line where it meets the bar, nor where it
-         * ends): kept once per page, never made per frame.
+         * Black easing out to nothing, smoothly at both ends (no line where it meets the bar, nor where it ends), as a
+         * strip of light drawn stretched over [SOFT_DP] (as the tabs' light is drawn: one kept picture, made once).
          */
-        fun shader(d: Float): Shader {
-            val n = 17
-            val colors = IntArray(n)
-            val at = FloatArray(n)
-            for (i in 0 until n) {
-                val x = i / (n - 1f)
-                val s = x * x * (3f - 2f * x)
-                colors[i] = Color.argb(((1f - s) * 255f + 0.5f).toInt(), 0, 0, 0)
-                at[i] = x
+        val fade: android.graphics.Bitmap by lazy {
+            val n = 96
+            android.graphics.Bitmap.createBitmap(1, n, android.graphics.Bitmap.Config.ALPHA_8).also { b ->
+                for (i in 0 until n) {
+                    val x = i / (n - 1f)
+                    val s = x * x * (3f - 2f * x)
+                    b.setPixel(0, i, Color.argb(((1f - s) * 255f + 0.5f).toInt(), 0, 0, 0))
+                }
             }
-            return LinearGradient(0f, 0f, 0f, SOFT_DP * d, colors, at, Shader.TileMode.CLAMP)
         }
     }
 }

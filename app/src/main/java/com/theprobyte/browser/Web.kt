@@ -79,21 +79,17 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
      */
     var fadesTop = false
         set(v) { if (field != v) { field = v; invalidate() } }
-    private var fadePaint: android.graphics.Paint? = null
+    private val fadePaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { color = android.graphics.Color.BLACK }
+    private val fadeAt = android.graphics.RectF()
 
     override fun onDrawForeground(c: android.graphics.Canvas) {
         super.onDrawForeground(c)
         if (!fadesTop || width == 0) return
-        val p = fadePaint ?: android.graphics.Paint().also {
-            it.isDither = true
-            it.shader = TopFade.shader(resources.displayMetrics.density)
-            fadePaint = it
-        }
         // Drawn where the page's content is scrolled to: held at the top of what shows.
-        c.save()
-        c.translate(scrollX.toFloat(), scrollY.toFloat())
-        c.drawRect(0f, 0f, width.toFloat(), TopFade.SOFT_DP * resources.displayMetrics.density, p)
-        c.restore()
+        val x = scrollX.toFloat()
+        val y = scrollY.toFloat()
+        fadeAt.set(x, y, x + width, y + TopFade.SOFT_DP * resources.displayMetrics.density)
+        c.drawBitmap(TopFade.fade, null, fadeAt, fadePaint)
     }
 
     var pullable = false
