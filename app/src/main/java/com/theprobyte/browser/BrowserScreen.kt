@@ -2321,13 +2321,30 @@ private class SidePage(ctx: android.content.Context) : View(ctx) {
         run = Motion.run(this, s, { a -> alpha = a.coerceIn(0f, 1f) }) { run = null; gone() }
     }
 
+    private val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    private val under = android.graphics.Paint()
+
     override fun onDraw(c: android.graphics.Canvas) {
         val t = tab ?: return
+        val w = width.toFloat()
+        val h = height.toFloat()
         c.drawColor(Retro.BG)
-        r.set(0f, lift, width.toFloat(), height + maxOf(lift, 0f))
-        art.draw(c, t, r, 0f, 1f)
-        // A kept picture just read back fades in over its paper.
-        if (t.shotAt > 0L && android.os.SystemClock.uptimeMillis() - t.shotAt < CardArt.FADE_MS) postInvalidateOnAnimation()
+        val b = if (t.blank) null else art.pictureOf(t)
+        if (b == null) {
+            // The new tab page (its foot at the foot), or a page not seen since a restart, in print.
+            r.set(0f, lift, w, h + maxOf(lift, 0f))
+            art.draw(c, t, r, 0f, 1f)
+            if (t.shotAt > 0L && android.os.SystemClock.uptimeMillis() - t.shotAt < CardArt.FADE_MS) postInvalidateOnAnimation()
+            return
+        }
+        // The page as it was last on screen, at its own size, where its page will sit: all of it, to the foot (it was
+        // cut short there and melted into the dark, so the foot popped in as the page took over).
+        val s = w / b.width
+        r.set(0f, lift, w, lift + b.height * s)
+        if (r.bottom < h && h - r.bottom <= s * 1.5f) r.bottom = h
+        // Under a page that ends above the line (room for its bar), the room in its colour.
+        if (r.bottom < h) { under.color = if (t.footTone != 0) t.footTone or (0xff shl 24) else Retro.BG; c.drawRect(0f, r.bottom, w, h, under) }
+        c.drawBitmap(b, null, r, paint)
     }
 }
 
@@ -2385,6 +2402,8 @@ private class Cover(ctx: android.content.Context) : View(ctx) {
         val b = pic ?: return
         val s = width.toFloat() / b.width
         dst.set(0f, 0f, width.toFloat(), b.height * s)
+        // The whole page kept a pixel short (its size rounded): it still reaches the foot.
+        if (dst.bottom < height && height - dst.bottom <= s * 1.5f) dst.bottom = height.toFloat()
         if (dst.bottom < height) c.drawRect(0f, dst.bottom, width.toFloat(), height.toFloat(), under)
         c.drawBitmap(b, null, dst, paint)
         // A picture kept shorter than the screen (from before whole pages were kept) melts away at its foot.

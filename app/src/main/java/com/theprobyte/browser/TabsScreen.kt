@@ -2190,6 +2190,9 @@ class CardArt(private val d: Float) {
             val s = crop + (r.width() / b.width - crop) * fit
             val w = b.width * s
             dst.set(r.centerX() - w / 2, r.top, r.centerX() + w / 2, r.top + b.height * s)
+            // A picture of the whole page comes back a pixel short of it (its size rounded as it was kept smaller): it
+            // reaches the foot all the same, never melting away there as a shorter one does.
+            if (dst.bottom < r.bottom && r.bottom - dst.bottom <= s * 1.5f) dst.bottom = r.bottom
             covered = dst.left <= r.left + 0.5f && dst.right >= r.right - 0.5f && dst.bottom >= r.bottom - 0.5f
         }
         // A kept picture just back from the phone fades in over the card's paper (never a jump from one to the other).
