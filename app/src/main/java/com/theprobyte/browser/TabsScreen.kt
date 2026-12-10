@@ -1304,7 +1304,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)
             c.save()
             c.clipPath(clip)
-            if (barH > 0.5f) c.drawRect(now.left, now.top, now.right, inCard.top, black)
+            // Reaching 2 px under the page's top: where their soft edges meet, the light behind never shows through.
+            if (barH > 0.5f) c.drawRect(now.left, now.top, now.right, inCard.top + 2f, black)
             // Growing into its page: the page itself, live, fitted to the card's width (its foot cut off by the card
             // until it fills the screen); the picture under it only shows where the page hasn't drawn.
             // The card draws the tab you're on as its live page itself, so growing and shrinking are one picture changing
