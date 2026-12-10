@@ -89,6 +89,8 @@ object DebugHooks {
             "tabs_pulling" -> { tabs(1); val b = browser(a); b.postDelayed({ b.demoTabs { it.demoPull(0.45f) } }, 2500) }
             "tabs_rising" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.5f) }, 2500) }
             "tabs_rising_early" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.22f) }, 2500) }
+            // Half way through the page giving way to its picture in the card.
+            "tabs_rising_mid" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoRising(0.68f) }, 2500) }
             "tabs_rising_held" -> { tabs(0); val b = browser(a); b.postDelayed({ b.demoHeldRising(0.15f) }, 2000) }
             "tabs_rising_room", "tabs_rising_room_low", "tabs_rising_room_back", "tabs_rising_line_low" -> {
                 Sites.keep(a, "lumen.example", Site(room = shot != "tabs_rising_line_low"))
