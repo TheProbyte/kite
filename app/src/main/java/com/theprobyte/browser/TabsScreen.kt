@@ -121,6 +121,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         browser.underTabs = true
         // The page is drawn in its moving card alone while the card is it: never under the tabs as well.
         browser.cardHasPage = { pageInCard() }
+        browser.cardHasBar = { barInCard() }
         // Nothing of its own behind it: until it has come in, the page under it shows through.
         background = null
         addView(behind, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -286,10 +287,14 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         if (t !== Tabs.now || !browser.liveFor(t)) return false
         return if (morph.zoom) morph.live else morph.k > BrowserScreen.SHOWN
     }
+    /** Whether the moving card carries the black bar over the page (then the browser leaves its own out). */
+    private fun barInCard(): Boolean = morph.on && morph.k < 1f && (morph.zoom || morph.k > BrowserScreen.SHOWN)
     private var cardHad = false
+    private var barHad = false
     private fun syncCard() {
         val v = pageInCard()
-        if (v != cardHad) { cardHad = v; browser.invalidate() }
+        val b = barInCard()
+        if (v != cardHad || b != barHad) { cardHad = v; barHad = b; browser.invalidate() }
     }
 
     private fun step(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
@@ -426,7 +431,8 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     /** The card for [t] at [r] (in [v]) starts growing toward the page; nothing chosen yet. */
     private fun zoomFrom(t: Tab, r: RectF, v: View) {
         toMine(v, r, morph.from)
-        browser.pageRect(morph.to)
+        // Into the page and the black bar over it, the whole screen down to the page's foot.
+        browser.barredRect(morph.to)
         morph.tab = t
         // A page that's already drawn grows as itself, live and whole; one not loaded since a restart, as its picture.
         morph.live = !t.blank && (t.web?.let { it.isLaidOut && it.contentHeight > 0 } == true)
@@ -461,8 +467,6 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         morph.invalidate()
         // And picks up again as the card grows into its page.
         browser.calm(1f - k)
-        // The black bar over the page comes in as the tabs' light goes round the card (the page brings its own fade).
-        browser.barIn(step(0.6f, 1f, k))
         page.alpha = (1f - k * 2.5f).coerceIn(0f, 1f)
         // The tabs' dock runs its coming in backwards: morphing into the page's dock, or sinking under the screen.
         applyDock(1f - k)
@@ -571,7 +575,7 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
     // Taken away before its shrinking finished (the stack's safety removal): the dock is the browser's again.
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        if (CardArt.Live.node === liveNode) { CardArt.Live.node = { null }; browser.underTabs = false; browser.cardHasPage = null; browser.invalidate() }
+        if (CardArt.Live.node === liveNode) { CardArt.Live.node = { null }; browser.underTabs = false; browser.cardHasPage = null; browser.cardHasBar = null; browser.invalidate() }
         if (browser.handed && host.top() === browser) browser.handed = false
     }
 
@@ -1197,10 +1201,15 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
         val from = RectF()
         val to = RectF()
         private val now = RectF()
+        /** Where the page itself is (under the black bar), and where it is in the card now. */
+        private val pageAt = RectF()
+        private val inCard = RectF()
         private val art = CardArt(d)
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d; color = Retro.MUSTARD }
         private val clip = Path()
+        /** The black bar over a page (the status bar's), carried at the card's top. */
+        private val black = Paint().apply { color = android.graphics.Color.BLACK }
 
         private fun step(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
@@ -1268,8 +1277,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 m = kk
             } else {
                 if (ride.width == 0) return
-                // From the whole page, square-cornered, rounding as it becomes the card where it rests once all the way up.
-                browser.pageRect(from)
+                // From the whole page and the black bar over it, square-cornered, rounding as it becomes the card where
+                // it rests once all the way up.
+                browser.barredRect(from)
                 ride.restRect(to)
                 ride.getLocationInWindow(at); getLocationInWindow(me)
                 to.offset((at[0] - me[0]).toFloat(), (at[1] - me[1]).toFloat() - page.scroll.translationY)
@@ -1278,24 +1288,37 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             }
             now.set(from.left + (to.left - from.left) * m, from.top + (to.top - from.top) * m,
                 from.right + (to.right - from.right) * m, from.bottom + (to.bottom - from.bottom) * m)
+            // The page's own place, under its black bar: what the pictures of it are drawn from.
+            val whole = if (zoom) to else from
+            val bar = browser.barFor(t)
+            pageAt.set(whole.left, whole.top + bar, whole.right, whole.bottom)
+            if (pageAt.width() <= 0f) return
+            // The bar is the card's own top: it shrinks and moves with it (the page's fade under it, drawn by the page,
+            // comes along too), folding into the card's top as it lands. Growing, it opens out of the card's top the
+            // same way, so it's there, whole, as the page fills the screen.
+            val s = now.width() / pageAt.width()
+            val open = if (zoom) step(0f, 0.75f, kk) else 1f - step(0.25f, 1f, kk)
+            val barH = bar * s * open
+            inCard.set(now.left, now.top + barH, now.right, now.bottom)
+            // One rounded card: its corners cut once, round the bar and the page alike (the page drawn square inside).
+            clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)
+            c.save()
+            c.clipPath(clip)
+            if (barH > 0.5f) c.drawRect(now.left, now.top, now.right, inCard.top, black)
             // Growing into its page: the page itself, live, fitted to the card's width (its foot cut off by the card
             // until it fills the screen); the picture under it only shows where the page hasn't drawn.
             // The card draws the tab you're on as its live page itself, so growing and shrinking are one picture changing
             // size (cropped to the card, easing into the page's width), never a crossfade; else the browser's picture here.
             val liveCard = (shrinking || zoom && live) && CardArt.Live.node(t) != null
             val node = if (!liveCard && ((zoom && live) || shrinking)) browser.sharpPicture() else null
-            // The page's own place: what the picture of it is drawn from.
-            val pageR = if (zoom) to else from
-            if (node != null && pageR.width() > 0f) {
-                clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)
+            if (node != null) {
                 c.save()
-                c.clipPath(clip)
+                c.clipRect(inCard)
                 c.drawColor(Retro.BG)
-                val s = now.width() / pageR.width()
-                c.translate(now.left, now.top)
+                c.translate(inCard.left, inCard.top)
                 c.scale(s, s)
-                c.translate(-pageR.left, -pageR.top)
-                c.clipRect(pageR)
+                c.translate(-pageAt.left, -pageAt.top)
+                c.clipRect(pageAt)
                 c.drawRenderNode(node)
                 c.restore()
             }
@@ -1311,8 +1334,9 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
                 else -> 0f
             }
             val fit = if (zoom) kk else 0f
-            if (seen > 0f && still > 0f) art.draw(c, t, now, radius, fit, seen, live = false)
-            if (seen > 0f && still < 1f) art.draw(c, t, now, radius, fit, seen * (1f - still), live = liveCard)
+            if (seen > 0f && still > 0f) art.draw(c, t, inCard, 0f, fit, seen, live = false)
+            if (seen > 0f && still < 1f) art.draw(c, t, inCard, 0f, fit, seen * (1f - still), live = liveCard)
+            c.restore()
             // The page's line (or the fade under its dock) goes with it, at its foot and its width: shrinking, it fades
             // as the page becomes its card; growing, it comes in so it's there as the page lands.
             val f = if (zoom) step(0.15f, 0.7f, kk) else 1f - step(0.1f, 0.6f, kk)
@@ -1324,15 +1348,14 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             if (f > 0f && (!footHad || foot?.hasDisplayList() != true)) this.foot = browser.footPicture()
             footDrawn = f > 0f
             val foot = if (f > 0f) foot else null
-            if (foot != null && pageR.width() > 0f) {
-                val s = now.width() / pageR.width()
+            if (foot != null) {
                 // Under a page that ends above the dock, the line sits under the card, as it does under the page.
-                val under = (browser.height - pageR.bottom).coerceAtLeast(0f)
+                val under = (browser.height - pageAt.bottom).coerceAtLeast(0f)
                 c.save()
                 if (under == 0f) { clip.reset(); clip.addRoundRect(now, radius, radius, Path.Direction.CW); c.clipPath(clip) }
                 c.translate(now.left, now.bottom + under * s)
                 c.scale(s, s)
-                c.translate(-pageR.left, -browser.height.toFloat())
+                c.translate(-pageAt.left, -browser.height.toFloat())
                 foot.alpha = f
                 c.drawRenderNode(foot)
                 c.restore()

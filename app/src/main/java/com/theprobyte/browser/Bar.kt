@@ -465,8 +465,9 @@ class MarkArt(private val d: Float) {
 
 /**
  * The status bar above a page: pitch black, always (the person asked: the colours it took from pages didn't always suit),
- * easing in and out as a page or the new tab page (whose sky runs to the top with nothing over it) comes, and fading with
- * the page as the tabs come up and go ([BrowserScreen.setLift], [BrowserScreen.barIn]). The page melts up into it itself
+ * easing in and out as a page or the new tab page (whose sky runs to the top with nothing over it) comes. As the page
+ * shrinks into its card and grows back, the card carries a bar of its own at its top (it shrinks and moves with it,
+ * folding in as the card lands) and this one is left out ([BrowserScreen.cardHasBar]). The page melts up into it itself
  * ([KiteWeb]'s `fadesTop`, drawn with the page, so the fade goes wherever the page goes: sliding to the next tab, shrinking
  * into its card and growing back, in its picture).
  */

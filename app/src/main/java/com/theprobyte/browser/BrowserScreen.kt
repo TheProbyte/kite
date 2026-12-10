@@ -659,17 +659,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
         setLift(k)
     }
 
-    /** Growing back out of its card, [k] of the way: the black bar comes in over it as the tabs' light goes. */
-    fun barIn(k: Float) {
-        topFade.alpha = k.coerceIn(0f, 1f)
-    }
-
     private fun step(x: Float): Float { val u = x.coerceIn(0f, 1f); return u * u * (3f - 2f * u) }
 
     private fun setLift(k: Float) {
         liftK = k.coerceIn(0f, 1f)
-        // The black bar over the page eases away as the page shrinks into its card (carrying its own fade with it), as
-        // the tabs' light comes in round it.
+        // The black bar over the page eases away as the tabs come in over it (moving with the card, it's the card's
+        // to draw: [cardHasBar]).
         topFade.alpha = if (stage.top > 0) 1f - step(liftK / 0.35f) else 1f
         applyMelt(meltK)
     }
@@ -795,6 +790,12 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Where the page is, for a tab to grow into. */
     fun pageRect(out: RectF) = out.set(stage.left.toFloat(), stage.top.toFloat(), stage.right.toFloat(), stage.bottom.toFloat())
 
+    /** The page with the black bar over it (up to the top of the screen): what a card shrinks from and grows into. */
+    fun barredRect(out: RectF) = out.set(stage.left.toFloat(), 0f, stage.right.toFloat(), stage.bottom.toFloat())
+
+    /** How tall the black bar over [t]'s page is (the status bar's height; none over the new tab page). */
+    fun barFor(t: Tab): Float = topFor(t).toFloat()
+
     // ---- Under the tabs page ----
     // A page draws in one place a frame. While the tabs page's moving card is the page (shrinking into it, growing out
     // of it, live), it's drawn there alone; the tabs sit on their own light ([Ambient]), never a picture of the page.
@@ -815,10 +816,15 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
     /** Set by the tabs page: whether its moving card is drawing the page itself right now (then it isn't drawn here). */
     var cardHasPage: (() -> Boolean)? = null
 
+    /** Set by the tabs page: whether its moving card carries the black bar over its top (then it isn't drawn here). */
+    var cardHasBar: (() -> Boolean)? = null
+
 
     override fun drawChild(c: android.graphics.Canvas, child: View, time: Long): Boolean {
         // A page draws in one place a frame: while the tabs' moving card is it, it's left out here.
         if (child === stage && pictureBehind() && cardHasPage?.invoke() == true) return false
+        // The bar goes with the card, shrinking with it: never left behind at the top of the screen.
+        if (child === topFade && underTabs && cardHasBar?.invoke() == true) return false
         val drew = super.drawChild(c, child, time)
         if (child === stage && roomNow && roomPaint.color != 0) {
             c.drawRect(stage.left.toFloat(), stage.bottom + stage.translationY, stage.right.toFloat(), height.toFloat(), roomPaint)
