@@ -1326,15 +1326,18 @@ class TabsScreen(host: MainActivity, private val browser: BrowserScreen) : Scree
             // Coming in, the live page gives way to its picture between half and most of the way, while it still moves
             // slowly (BrowserScreen.calm stops it only once the picture is all there: a video stopped in the card went
             // black first); growing, the picture gives way to the live page once it has started moving again. One straight
-            // crossfade: the picture under the page, the page fading over it.
+            // crossfade: the page itself under, whole, and its picture fading over it (the page is never the one faded:
+            // drawn see-through it came out darker, so the card dimmed in the middle of the crossfade).
             val still = when {
                 liveCard && shrinking -> step(0.5f, 0.85f, kk)
                 liveCard && zoom -> 1f - step(0.12f, 0.4f, kk)
                 else -> 0f
             }
             val fit = if (zoom) kk else 0f
-            if (seen > 0f && still > 0f) art.draw(c, t, inCard, 0f, fit, seen, live = false)
-            if (seen > 0f && still < 1f) art.draw(c, t, inCard, 0f, fit, seen * (1f - still), live = liveCard)
+            if (liveCard) {
+                if (still < 1f) art.draw(c, t, inCard, 0f, fit, 1f, live = true)
+                if (still > 0f) art.draw(c, t, inCard, 0f, fit, still, live = false, whole = true)
+            } else if (seen > 0f) art.draw(c, t, inCard, 0f, fit, seen, live = false)
             // Over the page's top 2 px too (black there already, its fade): the page drawn small leaves its first row
             // part covered, and that showed as a thin light line under the bar.
             if (bar > 0f) c.drawRect(now.left, now.top, now.right, inCard.top + 2f, black)
@@ -2188,11 +2191,16 @@ class CardArt(private val d: Float) {
         if (t.blank) t.thumb ?: (if (t.isPrivate) Shots.newTabPrivate else Shots.newTab)
         else t.thumb ?: t.shot?.takeIf { it.width >= 150 }
 
-    /** [t]'s card at [r], [a] seen through (drawn faded itself, never through a layer of its own). */
-    fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float, a: Float = 1f, live: Boolean = false) {
+    /**
+     * [t]'s card at [r], [a0] seen through (drawn faded itself, never through a layer of its own; only with [whole],
+     * the moving card's picture fading over its live page, and only when the picture doesn't cover the card). The live
+     * page ([live]) is always drawn whole by the moving card: faded, it came out darker.
+     */
+    fun draw(c: Canvas, t: Tab, r: RectF, radius: Float, fit: Float, a0: Float = 1f, live: Boolean = false, whole: Boolean = false) {
+        var a = a0
         clip.reset()
         clip.addRoundRect(r, radius, radius, Path.Direction.CW)
-        c.save()
+        val saved = c.save()
         c.clipPath(clip)
         // A card on the move (shrinking from the page, growing into it), with [live]: the tab you're on as its page
         // itself, live. Only there: a page is drawn in one place a frame, and in a card at rest it'd be taken from the
@@ -2242,6 +2250,9 @@ class CardArt(private val d: Float) {
         val arriving = b != null && b === t.shot && t.shotAt > 0L && since < FADE_MS && Motion.on
         val k = if (arriving) (since / FADE_MS.toFloat()).let { it * it * (3 - 2 * it) } else 1f
         if (arriving) covered = false
+        // Fading over something ([whole]: the page itself, in the moving card), a picture with the card's paper under
+        // it fades as one thing: each faded alone, the paper showed through the picture and dimmed it.
+        if (whole && !covered && a < 0.996f) { c.saveLayerAlpha(r, (255 * a).toInt()); a = 1f }
         // Under a picture that covers it all, nothing (faded, it would show through).
         if (!covered) { fill.color = Retro.withAlpha(Retro.SHEET, a); c.drawRect(r, fill) }
         if (arriving && k < 1f) {
@@ -2272,7 +2283,7 @@ class CardArt(private val d: Float) {
                 paper(c, t, r, tone, a)
             }
         }
-        c.restore()
+        c.restoreToCount(saved)
     }
 
     private val count = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.display; textAlign = Paint.Align.CENTER }
