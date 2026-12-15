@@ -1732,6 +1732,10 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             else -> return false
         }
         if (link == null && image == null) return false
+        // A picture Kite can take: from the web, or made by the page (a lazy one's placeholder too: the page says
+        // which picture it really shows, below).
+        val pic = image?.takeIf { it.startsWith("http") || it.startsWith("blob:") || it.startsWith("data:image") }
+        if (link == null && pic == null) return false
         Buzz.buzz(w, Buzz.Kind.LONG)
         spot.translationX = touchX
         spot.translationY = touchY
@@ -1744,15 +1748,84 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             rows.add(MenuPop.Row("Copy link", Glyphs.G.COPY) { copy(link, "Link copied") })
             rows.add(MenuPop.Row("Share link", Glyphs.G.SHARE) { share(link, null) })
         }
-        if (image != null && image.startsWith("http")) {
-            rows.add(MenuPop.Row("Open picture", Glyphs.G.IMAGE, gap = link != null) { newTab(image, opener = t.id) })
-            rows.add(MenuPop.Row("Save picture", Glyphs.G.DOWNLOAD) { download(t, image, w.settings.userAgentString, null, null) })
-            rows.add(MenuPop.Row("Copy picture's link", Glyphs.G.COPY) { copy(image, "Link copied") })
+        if (pic != null) {
+            val hp = HeldPicture(pic)
+            // Which picture is really under the finger (its sharp one, or the real one behind a placeholder).
+            w.getLocationInWindow(heldAt); getLocationInWindow(heldMe)
+            val x = touchX - (heldAt[0] - heldMe[0]); val y = touchY - (heldAt[1] - heldMe[1])
+            w.evaluateJavascript(Picture.under(x, y)) { raw -> hp.answer(try { org.json.JSONTokener(raw).nextValue() as? String } catch (_: Exception) { null }) }
+            rows.add(MenuPop.Row("Save picture", Glyphs.G.DOWNLOAD, gap = link != null) { savePicture(t, w, hp) })
+            rows.add(MenuPop.Row("Copy picture", Glyphs.G.COPY) {
+                takePicture(t, w, hp) { got -> Picture.copy(context, got) { ok -> host.note(if (ok) "Picture copied" else "That picture couldn't be copied") } }
+            })
+            rows.add(MenuPop.Row("Share picture", Glyphs.G.SHARE) {
+                takePicture(t, w, hp) { got -> Picture.share(context, got) { i -> if (i != null) host.launchOutside(i) else host.note("That picture couldn't be shared") } }
+            })
+            if (pic.startsWith("http")) {
+                rows.add(MenuPop.Row("Open picture", Glyphs.G.IMAGE) { hp.then { u -> newTab(if (u.startsWith("http")) u else pic, opener = t.id) } })
+                rows.add(MenuPop.Row("Copy picture's link", Glyphs.G.COPY) { hp.then { u -> copy(if (u.startsWith("http")) u else pic, "Link copied") } })
+            }
         }
         if (rows.isEmpty()) return false
-        val head = Facts.view(context, Address.host(link ?: image).ifEmpty { "This page" }, (link ?: image)?.take(90), emptyList(), Retro.DIM)
+        val shown = link ?: pic?.takeIf { it.startsWith("http") }
+        val head = Facts.view(context, Address.host(shown).ifEmpty { "This page" }, shown?.take(90), emptyList(), Retro.DIM)
         MenuPop(context, spot, rows, { host.note(it) }, header = head).open(this)
         return true
+    }
+
+    private val heldAt = IntArray(2)
+    private val heldMe = IntArray(2)
+
+    /**
+     * A held picture: the address the hold found ([hit]) and, once the page answers, the one it really shows there
+     * ([Picture.under]). What you pick waits for that answer (never long), then uses the better one.
+     */
+    private inner class HeldPicture(val hit: String) {
+        private var best: String? = null
+        private var answered = false
+        private val waiting = ArrayList<(String) -> Unit>()
+
+        fun answer(u: String?) {
+            if (answered) return
+            answered = true
+            // The page's own answer, unless it's only a placeholder where the hold found a real one.
+            best = u?.takeIf { it.startsWith("http") || it.startsWith("blob:") || (it.startsWith("data:image") && !hit.startsWith("http")) }
+            val w = ArrayList(waiting); waiting.clear()
+            for (f in w) f(best ?: hit)
+        }
+
+        fun then(f: (String) -> Unit) {
+            if (answered) { f(best ?: hit); return }
+            waiting.add(f)
+            main.postDelayed({ answer(null) }, 700)
+        }
+    }
+
+    /** The held picture, fetched and checked (`Picture.get`); said on the pill when it can't be had. */
+    private fun takePicture(t: Tab, w: WebView, hp: HeldPicture, tooBig: ((String) -> Unit)? = null, then: (Picture.Got) -> Unit) {
+        hp.then { u ->
+            // Only said when it's slow (a big picture, a slow site), so a quick one just happens.
+            val slow = Runnable { host.note("Getting the picture") }
+            main.postDelayed(slow, 700)
+            Picture.get(context, w, u, t.url, t.title, w.settings.userAgentString) { got, why ->
+                main.removeCallbacks(slow)
+                when {
+                    got != null -> then(got)
+                    why == Picture.TOO_BIG && tooBig != null && u.startsWith("http") -> tooBig(u)
+                    else -> host.note(why ?: Picture.REFUSED)
+                }
+            }
+        }
+    }
+
+    private fun savePicture(t: Tab, w: WebView, hp: HeldPicture) {
+        // One too big to hold in memory goes to Android's downloader, as any big file does.
+        takePicture(t, w, hp, tooBig = { u -> download(t, u, w.settings.userAgentString, null, null) }) { got ->
+            Picture.save(context, got) { name ->
+                if (name != null) host.undo.show("Saved ${PageFiles.short(name)} to Downloads", "Show", forMs = 6000L) { downloads() }
+                else host.note(Picture.NO_ROOM)
+            }
+        }
     }
 
     fun copy(text: String, said: String) {

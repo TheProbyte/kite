@@ -74,10 +74,43 @@ object PageFiles {
      */
     fun save(ctx: Context, web: WebView, url: String, disposition: String?, mime: String?, done: (String?, String?) -> Unit) {
         if (url.startsWith("data:")) { fromData(ctx, url, disposition, done); return }
+        var uri: Uri? = null
+        var name: String? = null
+        pull(web, url, begin = { type0, given ->
+            val type = type0.ifEmpty { mime ?: "" }
+            val n = if (given.isNotEmpty()) withEnding(given, type) else nameFor(url, disposition, type)
+            create(ctx, n, type)?.let { uri = it.first; name = n; it.second }
+        }) { ok, why ->
+            val u = uri
+            val fine = ok && u != null && try { finish(ctx, u) } catch (_: Exception) { false }
+            if (!fine && u != null) try { ctx.contentResolver.delete(u, null, null) } catch (_: Exception) {}
+            main.post { done(if (fine) name else null, if (fine) null else why ?: REFUSED) }
+        }
+    }
+
+    /**
+     * [url]'s file read back by the page itself (a held picture the site wouldn't hand to Kite directly: it comes with
+     * the page's own standing), whole, with its type; null and what went wrong. Only when you ask for that one file.
+     * On the main thread.
+     */
+    fun read(web: WebView, url: String, done: (ByteArray?, String, String?) -> Unit) {
+        val buf = java.io.ByteArrayOutputStream()
+        var type = ""
+        pull(web, url, begin = { t, _ -> type = t; buf }) { ok, why ->
+            val b = if (ok) buf.toByteArray() else null
+            main.post { done(b, type, if (ok) null else why ?: BROKEN) }
+        }
+    }
+
+    /**
+     * Reads [url]'s file in the page a piece at a time: [begin] is told its type and the name the page gave it and
+     * gives where it goes (null: [REFUSED]); [end] runs on the writer, once that's closed: whole, or not and why.
+     */
+    private fun pull(web: WebView, url: String, begin: (String, String) -> OutputStream?, end: (Boolean, String?) -> Unit) {
         val key = "__kiteFile" + java.lang.Long.toHexString(java.security.SecureRandom().nextLong())
         // Read into the page's own memory under a name only Kite knows, then taken a piece at a time.
         val q = JSONObject.quote(url)
-        val start = "(function(){var k='$key',u=$q,h=(URL.__kiteBlobs||{})[u];var w=h?Promise.resolve(h):fetch(u).then(function(r){return r.blob()});" +
+        val start = "(function(){var k='$key',u=$q,h=(URL.__kiteBlobs||{})[u];var w=h?Promise.resolve(h):fetch(u).then(function(r){if(!r.ok)throw 0;return r.blob()});" +
             "w.then(function(b){" +
             "var f=new FileReader();f.onload=function(){var s=String(f.result);var m=(URL.__kiteNames||{})[u]||'';" +
             "window[k]={d:s.substring(s.indexOf(',')+1),t:(b.type||'')+'\\n'+m,o:0,s:0}};" +
@@ -87,13 +120,10 @@ object PageFiles {
             "if(!v.s){v.s=1;return 'T'+v.t}var p=v.d.substr(v.o,$PIECE);v.o+=p.length;if(!p){delete window['$key'];return 'Z'}return 'C'+p})()"
         web.evaluateJavascript(start, null)
         var out: OutputStream? = null
-        var uri: Uri? = null
-        var name: String? = null
         var tries = 0
         fun fail(why: String) {
-            val o = out; val u = uri
-            writer.execute { try { o?.close() } catch (_: Exception) {}; if (u != null) try { ctx.contentResolver.delete(u, null, null) } catch (_: Exception) {} }
-            main.post { done(null, why) }
+            val o = out
+            writer.execute { try { o?.close() } catch (_: Exception) {}; end(false, why) }
         }
         fun next() {
             web.evaluateJavascript(poll) { raw ->
@@ -103,12 +133,9 @@ object PageFiles {
                     r == "E" -> fail(GONE)
                     r == "X" -> fail(ELSEWHERE)
                     r.startsWith("T") -> {
-                        val type = r.substring(1).substringBefore('\n').ifEmpty { mime ?: "" }
+                        val type = r.substring(1).substringBefore('\n')
                         val given = r.substringAfter('\n', "").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(120)
-                        val n = if (given.isNotEmpty()) withEnding(given, type) else nameFor(url, disposition, type)
-                        val made = create(ctx, n, type)
-                        if (made == null) { fail(REFUSED); return@evaluateJavascript }
-                        uri = made.first; out = made.second; name = n
+                        out = begin(type, given) ?: run { fail(REFUSED); return@evaluateJavascript }
                         next()
                     }
                     r.startsWith("C") -> {
@@ -118,11 +145,8 @@ object PageFiles {
                         next()
                     }
                     r == "Z" -> {
-                        val o = out; val u = uri; val n = name
-                        writer.execute {
-                            val ok = try { o?.close(); u != null && finish(ctx, u) } catch (_: Exception) { false }
-                            main.post { done(if (ok) n else null, if (ok) null else REFUSED) }
-                        }
+                        val o = out
+                        writer.execute { val ok = try { o?.close(); o != null } catch (_: Exception) { false }; end(ok, if (ok) null else REFUSED) }
                     }
                     else -> fail(BROKEN)
                 }
@@ -175,7 +199,7 @@ object PageFiles {
     }
 
     /** A new file in Downloads, hidden until it's whole. */
-    private fun create(ctx: Context, name: String, type: String): Pair<Uri, OutputStream>? = try {
+    fun create(ctx: Context, name: String, type: String): Pair<Uri, OutputStream>? = try {
         val v = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             if (type.isNotEmpty()) put(MediaStore.Downloads.MIME_TYPE, type)
@@ -186,7 +210,7 @@ object PageFiles {
         if (u != null && o != null) u to o else null
     } catch (_: Exception) { null }
 
-    private fun finish(ctx: Context, u: Uri): Boolean {
+    fun finish(ctx: Context, u: Uri): Boolean {
         val v = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
         return ctx.contentResolver.update(u, v, null, null) > 0
     }
