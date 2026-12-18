@@ -8,7 +8,6 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.MimeTypeMap
-import android.webkit.URLUtil
 import android.webkit.WebView
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -45,20 +44,42 @@ object PageFiles {
         "var c=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){note(this);return c.apply(this,arguments)};" +
         "document.addEventListener('click',function(e){note(e.target&&e.target.closest?e.target.closest('a[download]'):null)},true)})()"
 
-    /** An ordinary download (http or https) handed to Android's DownloadManager, into Downloads; its name, or null if it couldn't start. */
-    fun fetch(ctx: Context, url: String, agent: String, disposition: String?, mime: String?): String? {
-        val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
+    /**
+     * An ordinary download (http or https) handed to Android's DownloadManager, into Downloads; its name, or null if it
+     * couldn't start. Named by `DownloadNames` (never `.bin` for a file the site sent as plain bytes) and given the type
+     * its ending has, so an app or a PDF opens; [page] is sent as the Referer, as the page itself would.
+     */
+    fun fetch(ctx: Context, url: String, agent: String, disposition: String?, mime: String?, page: String? = null): String? {
+        val (name, type) = named(url, disposition, mime)
         return try {
             val r = android.app.DownloadManager.Request(android.net.Uri.parse(url))
-                .setMimeType(mime)
+                .setMimeType(type)
                 .setTitle(name)
                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
             android.webkit.CookieManager.getInstance().getCookie(url)?.let { r.addRequestHeader("Cookie", it) }
             r.addRequestHeader("User-Agent", agent)
+            referer(page, url)?.let { r.addRequestHeader("Referer", it) }
             ctx.getSystemService(android.app.DownloadManager::class.java).enqueue(r)
             name
         } catch (e: Exception) { null }
+    }
+
+    /** A download's name and type, with Android's own list of endings. */
+    fun named(url: String, disposition: String?, mime: String?): Pair<String, String> {
+        val map = MimeTypeMap.getSingleton()
+        return DownloadNames.of(url, disposition, mime,
+            { e -> if (e == "apk") "application/vnd.android.package-archive" else map.getMimeTypeFromExtension(e) },
+            { t -> map.getExtensionFromMimeType(t) })
+    }
+
+    /** The page as a Referer: whole on the same site, only its origin elsewhere, never from https down to http. */
+    private fun referer(page: String?, url: String): String? {
+        val p = page?.let { Uri.parse(it) } ?: return null
+        val u = Uri.parse(url)
+        if (p.scheme != "https" && p.scheme != "http") return null
+        if (p.scheme == "https" && u.scheme != "https") return null
+        return if (p.host == u.host) page else "${p.scheme}://${p.host}/"
     }
 
     /** What went wrong, in words, for the pill. */
@@ -191,8 +212,8 @@ object PageFiles {
     private fun nameFor(url: String, disposition: String?, type: String): String {
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
         if (disposition != null && disposition.contains("filename", ignoreCase = true)) {
-            val n = URLUtil.guessFileName(url, disposition, type).replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            if (n.isNotBlank()) return n
+            val n = named(url, disposition, type).first
+            if (n.isNotBlank() && n != "download") return n
         }
         val at = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date())
         return "Kite $at" + (if (ext != null) ".$ext" else "")

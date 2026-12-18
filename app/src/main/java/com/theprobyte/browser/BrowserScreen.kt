@@ -1699,7 +1699,7 @@ class BrowserScreen(host: MainActivity) : Screen(host), WebHost {
             return
         }
         if (!url.startsWith("http")) { host.note("Kite can't save that kind of download yet"); return }
-        val name = PageFiles.fetch(context, url, agent, disposition, mime)
+        val name = PageFiles.fetch(context, url, agent, disposition, mime, t.url)
         if (name != null) host.undo.show("Saving ${PageFiles.short(name)} to Downloads", "Show", forMs = 6000L) { downloads() }
         else host.note("That download couldn't start")
         // A page that was only the download (a new tab for it) goes again.

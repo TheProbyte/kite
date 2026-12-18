@@ -295,7 +295,7 @@ class AppActivity : android.app.Activity(), WebHost {
             return
         }
         if (!url.startsWith("http")) { undo.note("Kite can't save that kind of download yet"); return }
-        val n = PageFiles.fetch(this, url, agent, disposition, mime)
+        val n = PageFiles.fetch(this, url, agent, disposition, mime, t.url)
         undo.note(if (n != null) "Saving ${PageFiles.short(n)} to Downloads" else "That download couldn't start")
     }
 }
