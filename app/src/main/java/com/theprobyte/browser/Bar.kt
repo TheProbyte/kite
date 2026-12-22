@@ -500,15 +500,18 @@ class TopFade(ctx: Context) : View(ctx) {
     }
 
     companion object {
-        /** How far a page's top melts up into the black bar. */
-        const val SOFT_DP = 48f
+        /**
+         * How far a page's top melts up into the black bar: a soft edge, no more than the margin a site leaves above its
+         * own header (the person asked: at 48 its title and buttons went dim and couldn't be read).
+         */
+        const val SOFT_DP = 12f
 
         /**
          * Black easing out to nothing, smoothly at both ends (no line where it meets the bar, nor where it ends), as a
          * strip of light drawn stretched over [SOFT_DP] (as the tabs' light is drawn: one kept picture, made once).
          */
         val fade: android.graphics.Bitmap by lazy {
-            val n = 96
+            val n = 48
             android.graphics.Bitmap.createBitmap(1, n, android.graphics.Bitmap.Config.ALPHA_8).also { b ->
                 for (i in 0 until n) {
                     val x = i / (n - 1f)

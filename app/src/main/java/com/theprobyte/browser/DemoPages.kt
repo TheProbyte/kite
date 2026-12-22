@@ -73,6 +73,7 @@ object DemoPages {
     /**
      * A made-up picture studio with its prompt bar pinned to the foot, kept clear of a phone's home bar the way such sites
      * do (`viewport-fit=cover` and `env(safe-area-inset-bottom)`): it should sit above Kite's line.
+     * Its header is close to the top, as an app-like site's is: the fade under the status bar must leave it readable.
      */
     private fun studio(): String {
         val tiles = listOf("#7a4b8c,#e0a83a", "#2f5d7a,#9ad0c2", "#b4532a,#f4ead8", "#18301f,#5fae7c", "#3b2a1a,#c98b5a", "#1d2230,#7d86c9")
@@ -80,12 +81,13 @@ object DemoPages {
         return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1117"><title>Explore · Lumen</title><style>
 body{margin:0;background:#0f1117;color:#e8e6df;font:16px/1.4 sans-serif}
-header{padding:22px 18px 12px;font-weight:600}
+header{padding:8px 14px 10px 18px;font-weight:600;display:flex;align-items:center;justify-content:space-between}
+header b{background:#5fae7c;color:#0f1117;border-radius:12px;padding:9px 14px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0 14px 140px}
 .grid div{height:260px;border-radius:10px}
 .bar{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));height:56px;border-radius:16px;
 background:#1b1e27;border:1px solid #2c303c;display:flex;align-items:center;padding:0 18px;color:#8a8f9c}
-</style></head><body><header>Images · Top day</header><div class="grid">$tiles</div><div class="bar">Imagine…</div>
+</style></head><body><header>Images · Top day<b>Save</b></header><div class="grid">$tiles</div><div class="bar">Imagine…</div>
 <script>
 // As the picture makers do: a picture made in the page, offered as a download, and let go of in the same moment,
 // through a way of letting go kept from before Kite's line came (as Gemini's does), so nothing can slow it down.
