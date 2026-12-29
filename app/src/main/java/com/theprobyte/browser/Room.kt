@@ -79,6 +79,8 @@ object Room {
             if (ArCoreApk.getInstance().requestInstall(a, true) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
                 say(port, no("Google Play Services for AR is needed first. Install it, then tap Film again")); return
             }
+        } catch (e: com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException) {
+            say(port, no("Google Play Services for AR is needed, and it wasn't installed")); return
         } catch (e: Exception) { say(port, no("this phone can't follow its place in a room")); return }
         w.keepScreenOn = true
         run = Run(a, w, port).also { it.start() }
