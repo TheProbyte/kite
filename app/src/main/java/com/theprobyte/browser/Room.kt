@@ -35,8 +35,9 @@ object Room {
     private const val PAGE = "/world-builder/"
     /** What the page listens for. */
     private const val HELLO = "kite-room"
+    private const val ON = "{\"k\":\"on\"}"
 
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     private var run: Run? = null
 
     /** Whether [url] is the page this is for. */
@@ -64,7 +65,7 @@ object Room {
     private fun start(w: KiteWeb, t: Tab, host: WebHost, port: WebMessagePort) {
         val a = w.context as? Activity
         if (a == null || !w.isAttachedToWindow || !meant(w.url ?: "")) { say(port, no("Kite isn't showing this page")); return }
-        if (run?.web === w) return
+        if (run?.web === w) { say(port, ON); return }
         host.asks(t, "your camera", {
             // The page may have gone while the pill waited.
             if (w.isAttachedToWindow && w.room === port && meant(w.url ?: "")) begin(a, w, port)
@@ -136,7 +137,7 @@ object Room {
                     main.post { failed(this, why) }
                     return@post
                 }
-                main.post { if (run === this) say(port, "{\"k\":\"on\"}") }
+                main.post { if (run === this) say(port, ON) }
                 hands.post(step)
             }
         }
