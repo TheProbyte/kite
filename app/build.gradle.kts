@@ -15,6 +15,8 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "0.1.$buildNumber"
+        // ARCore's small library comes for each kind of chip: the phone's, and the emulator's for screenshots.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     // Gradle never sees the signing key: CI builds this unsigned, then signs it in a separate job
@@ -41,7 +43,10 @@ android {
 }
 
 dependencies {
-    // Nothing but Android itself. Plain JVM tests only: Android's own org.json is a stub off the phone.
+    // The one library in Kite: where the phone is in the room (Room), which Android has no way of its own to ask.
+    // Its own dependency is only notes for compilers, left out.
+    implementation("com.google.ar:core:1.48.0") { exclude(group = "androidx.annotation") }
+    // Otherwise nothing but Android itself. Plain JVM tests only: Android's own org.json is a stub off the phone.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

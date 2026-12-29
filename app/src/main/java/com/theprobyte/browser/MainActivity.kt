@@ -332,6 +332,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        Room.stopAll()
         home()?.paused()
     }
 

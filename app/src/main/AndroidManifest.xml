@@ -58,6 +58,9 @@
         android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="true">
 
+        <!-- Filming with the phone itself (Room): Google's AR, where the phone has it. Kite works the same without. -->
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
+
         <!-- Google's Safe Browsing keeps known harmful pages away (it's on unless turned off; said here for clarity). -->
         <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="true" />
         <!-- No usage numbers about the WebView go to Google. -->

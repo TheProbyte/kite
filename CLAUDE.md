@@ -30,7 +30,7 @@ habits. Read this before changing anything.
 ## Code
 
 - Plain Kotlin, one module, package `com.theprobyte.browser`. No Jetpack Compose, no AndroidX, no XML layouts.
-  No dependencies at all (JUnit and org.json for JVM tests only). Pages are drawn by Android's own WebView.
+  No dependencies but one: ARCore (`com.google.ar:core`), only for `Room` (JUnit and org.json for JVM tests only). Pages are drawn by Android's own WebView.
 - Custom Views drawn on Canvas. Paints, RectFs and Paths are made once and reused. Redraw only while
   something is moving (`Spring` + `Motion.run`). Use `Motion`'s springs and `Buzz` kinds, never new constants.
 - Comments say what the person sees. Text lives inline (no strings.xml beyond the app's name), in a short,
@@ -68,6 +68,11 @@ habits. Read this before changing anything.
   named with the ending it really has. A copied or shared picture waits an hour in Kite's cache (`cache/held`), readable
   only through `Shared` (not exported, read only, only by the app Android lets in for it). Write it here (`ComposerSheet`) reads the focused box's words only as it opens and puts
   back only what you wrote; recent prompts stay in This site, on the phone, never for a private tab.
+- Filming with the phone itself (`Room`): only Blockout studio (`https://theprobyte.github.io/world-builder/`, checked as it's
+  offered and again as it starts) gets a private line to Kite, and hears only where the phone is and how it's turned, never the
+  camera's picture. The pill asks for the camera first. It ends when the page says so, leaves, or is off the screen, Keep
+  running or not. ARCore is Google's (Google Play Services for AR), and may tell Google how it's used, as in any app with it;
+  it's loaded only once the page starts filming.
 - The new tab page's weather comes from Chime on the phone (`Outside`: its provider's `weather`, which answers only Kite
   signed with Chime's key): the sky's kind only. Kite asks nothing of the internet for it.
 - Private tabs (`Tab.isPrivate`) never reach history, tabs.json or the kept pictures (`Shots`) and read nothing from the cache. Android's WebView
@@ -111,6 +116,7 @@ kept up as the page changes it and changed live, no touch points; resting a fing
 `foot`, the line given to the page as a safe area for its own bottom bar; a site's touch icon fetched (`TouchIcons`, same site only) for a sharp logo |
 | `Picture.kt`, `PictureKinds.kt` | A held picture (`BrowserScreen.held`: Save picture, Copy picture (the picture itself), Share picture, Open picture, Copy picture's link; `HeldPicture` waits for the page's answer to `Picture.under`): `Picture.get` (fetched as the page did, else read back by the page; checked and named), `save` (Downloads; one over 40 MB goes to Android's downloader), `copy` and `share` (through `Shared`, the provider for them); `PictureKinds` (what the bytes really are, the name: the site's, else the address's last part with its real ending, else the page's title; tested in `PictureTest`) |
 | `PageFiles.kt`, `DownloadNames.kt`, `Composer.kt` | Ordinary downloads (`fetch`: Android's DownloadManager, with the site's cookies and the page as Referer as `Picture.get` sends it), named by `DownloadNames` (the site's name from its header, or the one a stored file's address asks for (GitHub's), else the address's last part; its own ending kept, never Android's `.bin`; the type its ending has when the site's says only "bytes", so an APK opens as an app; tested in `DownloadNamesTest`); a page's own downloads (`blob:`, `data:`): read back in pieces through the page and written to Downloads (MediaStore, pending until whole), or into memory for a held picture (`read`); `ComposerSheet`: Write it here (the address's hold on a desktop page, or the pill as you start typing in one): a roomy field for the page's focused box, Put it in, recent prompts per site |
+| `Room.kt` | Where the phone is in the room, for Blockout studio's Full motion: ARCore on its own thread, passed on through a WebMessagePort (`start`, `stop`; `on`, `p`, `no`, `end`) |
 | `KeepRunning.kt`, `WebApps.kt` | Keep running when away (a tab's page carries on out of sight; `RunningService`'s notification while Kite is in the background; a teal light on its card); a site as an app on the home screen (`AppActivity`: its own window and place in Recents with its name, mark and colour, the page between the phone's bars, Back through its pages then out; `repoint` moves icons pinned before it onto it) |
 | `Reader.kt` | Reader view: `Reader.parse` (what reader.js found), `Reader.html` (Kite's own page of it: its fonts, the tab's colours, sizes); `ReaderScreen` (rises over the page; the dock: back, Read aloud with the phone's offline voice, a block lit as it's read, and text size) |
 | `Sites.kt`, `SiteSheet.kt` | `Site` and `Sites`: what's remembered per site (text size, desktop, cookies, what it may use, what you hid), on the phone only; `Forget` (a site's cookies, storage and history); `Private`; `PageTidy` (cookie banners, ad leftovers, hidden things, the picker). `SiteSheet`: This site (text size, desktop, cookies, what it may use, Hide something (a sign-up bar, a chat bubble: hidden on every visit), what's hidden; held: forget it). `PeekSheet`: a held link's page in a sheet, Open as a tab |

@@ -7,3 +7,5 @@
     public static *** e(...);
     public static *** println(...);
 }
+# Notes for compilers that ARCore was built with; nothing at run time.
+-dontwarn androidx.annotation.**

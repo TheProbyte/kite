@@ -92,6 +92,12 @@ class KiteWeb(ctx: Context) : WebView(ctx) {
         c.drawBitmap(TopFade.fade, null, fadeAt, fadePaint)
     }
 
+    /** Kite's end of the line to Blockout studio's page ([Room]), while that's the page. */
+    var room: android.webkit.WebMessagePort? = null
+    override fun onPause() { Room.stop(this); super.onPause() }
+    override fun onDetachedFromWindow() { Room.stop(this); super.onDetachedFromWindow() }
+    override fun destroy() { Room.stop(this); super.destroy() }
+
     var pullable = false
     var onPull: ((Float) -> Unit)? = null
     var onLetGo: ((Float) -> Unit)? = null
@@ -300,6 +306,7 @@ object Web {
                 if (Address.site(Address.host(url)) != Address.site(t.pageHost)) t.icon = null
                 t.url = url
                 t.pageHost = Address.host(url)
+                (view as? KiteWeb)?.let { Room.stop(it); it.room = null }
                 t.blocked = 0
                 t.tint = 0
                 if (favicon != null) t.icon = favicon
@@ -319,6 +326,7 @@ object Web {
                 if (desktop(view.context, t, url)) view.evaluateJavascript(wide(width(view.context, url)), null)
                 t.url = url
                 if (!view.title.isNullOrEmpty()) t.title = view.title!!
+                (view as? KiteWeb)?.let { Room.offer(it, t, host, url) }
                 host.finished(t)
             }
 
